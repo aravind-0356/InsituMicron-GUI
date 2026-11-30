@@ -1181,6 +1181,10 @@ class SampleInspectionPanel(QWidget):
         self._cam_thread.start()
 
         self._shutting_down = False  # Double-shutdown guard
+        self._start_watchdog = QTimer(self)
+        self._start_watchdog.setSingleShot(True)
+        self._start_watchdog.setInterval(12000)
+        self._start_watchdog.timeout.connect(self._on_start_timeout)
         self.init_ui()
         self.limits = {}
         self.last_image_update = 0.0
@@ -1363,13 +1367,31 @@ class SampleInspectionPanel(QWidget):
         self.btn_stop.setEnabled(True)
         self.image_label.setText("Initializing Camera...")
         self.status_lbl.setText("Starting...")
+        self._start_watchdog.start()
         self.worker.request_start()
+
+    def _on_start_timeout(self):
+        """Notify operator if Spinnaker GetInstance/GetCameras stalled on worker thread."""
+        if not self.worker.running and not self._shutting_down:
+            logger.error("Camera initialization timed out after 12s (Spinnaker GetInstance/GetCameras hung).")
+            self.btn_start.setEnabled(True)
+            self.btn_stop.setEnabled(False)
+            self.image_label.setText("Camera Init Timed Out")
+            self.status_lbl.setText("Init Timed Out")
+            self.status_lbl.setStyleSheet(
+                "background-color: #c0392b; color: white; padding: 10px; font-weight: bold; border-radius: 4px;")
+            self.camera_error.emit(
+                "Camera initialization timed out (Spinnaker SDK blocked in GetInstance/GetCameras).\n\n"
+                "Check that the FLIR USB3 camera is plugged in, no other app (SpinView / old Python) "
+                "is holding the camera, and try replugging the camera USB cable."
+            )
 
     def stop_camera(self):
         """
         Stop camera stream asynchronously. Does NOT block the main thread.
         UI cleanup happens in _on_stream_stopped() when the thread finishes work.
         """
+        self._start_watchdog.stop()
         if self._shutting_down:
             return
         self._shutting_down = True
@@ -1426,6 +1448,7 @@ class SampleInspectionPanel(QWidget):
 
     @Slot(dict)
     def on_limits_received(self, limits):
+        self._start_watchdog.stop()
         self.limits = limits
         if not limits:
             self.status_lbl.setText("Error: No limits")

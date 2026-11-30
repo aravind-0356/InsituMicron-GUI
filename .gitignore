@@ -57,6 +57,9 @@ settings.json
 # Large binary / data files (not suitable for Git)
 Data/
 *.pdf
+Default_*/
+Manual_Image_Captures/
+drivers/
 
 # Documentation & handover exclusions
 docs/

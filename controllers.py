@@ -9,6 +9,8 @@ import csv
 import json
 import math
 import time
+import zipfile
+from xml.sax.saxutils import escape
 
 import pyqtgraph as pg
 
@@ -295,32 +297,147 @@ class ExcelExportWorker(QObject):
         self._radius = radius
         self._gauge_length = gauge_length
 
+    @staticmethod
+    def _col_letter(idx: int) -> str:
+        """Convert 0-based column index to Excel column name (A, B, ..., AA)."""
+        res = []
+        n = idx + 1
+        while n > 0:
+            n, rem = divmod(n - 1, 26)
+            res.append(chr(65 + rem))
+        return "".join(reversed(res))
+
+    @classmethod
+    def _sheet_xml(cls, rows: list[list]) -> str:
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+            '<sheetData>',
+        ]
+        for r_idx, row in enumerate(rows, start=1):
+            cells = []
+            for c_idx, val in enumerate(row):
+                ref = f"{cls._col_letter(c_idx)}{r_idx}"
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+                    cells.append(f'<c r="{ref}"><v>{val}</v></c>')
+                else:
+                    text = "" if val is None else str(val)
+                    try:
+                        num = float(text)
+                        if math.isfinite(num) and text.strip() != "":
+                            cells.append(f'<c r="{ref}"><v>{num}</v></c>')
+                            continue
+                    except ValueError:
+                        pass
+                    cells.append(
+                        f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
+                    )
+            lines.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
+        lines.append('</sheetData></worksheet>')
+        return "".join(lines)
+
+    @classmethod
+    def _write_minimal_xlsx(cls, excel_path: str, sheets: list[tuple[str, list[list]]]) -> None:
+        """Write a valid OOXML .xlsx file using Python's built-in zipfile (no openpyxl required)."""
+        content_types = [
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+            '<Default Extension="xml" ContentType="application/xml"/>',
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+        ]
+        wb_sheets = []
+        wb_rels = []
+        for idx, (title, _) in enumerate(sheets, start=1):
+            content_types.append(
+                f'<Override PartName="/xl/worksheets/sheet{idx}.xml" '
+                f'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            )
+            wb_sheets.append(f'<sheet name="{escape(title)}" sheetId="{idx}" r:id="rId{idx}"/>')
+            wb_rels.append(
+                f'<Relationship Id="rId{idx}" '
+                f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                f'Target="worksheets/sheet{idx}.xml"/>'
+            )
+        content_types.append('</Types>')
+
+        root_rels = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="xl/workbook.xml"/>'
+            '</Relationships>'
+        )
+        workbook_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets>{"".join(wb_sheets)}</sheets>'
+            '</workbook>'
+        )
+        workbook_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'{"".join(wb_rels)}'
+            '</Relationships>'
+        )
+
+        with zipfile.ZipFile(excel_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", "".join(content_types))
+            zf.writestr("_rels/.rels", root_rels)
+            zf.writestr("xl/workbook.xml", workbook_xml)
+            zf.writestr("xl/_rels/workbook.xml.rels", workbook_rels_xml)
+            for idx, (_, rows) in enumerate(sheets, start=1):
+                zf.writestr(f"xl/worksheets/sheet{idx}.xml", cls._sheet_xml(rows))
+
     @Slot()
     def run(self):
         try:
-            from openpyxl import Workbook
             excel_path = os.path.join(self._save_dir, "test_results.xlsx")
             csv_path = os.path.join(self._save_dir, "test_result(csv format).csv")
-            wb = Workbook()
-            ws_data = wb.active
-            ws_data.title = "Sensor Data"
+
+            sensor_rows = []
             if os.path.exists(csv_path):
                 with open(csv_path, "r", encoding="utf-8") as f:
-                    reader = csv.reader(f)
-                    for row in reader:
-                        ws_data.append(row)
-            ws_params = wb.create_sheet("Sample Parameters")
-            ws_params.append(["Parameter", "Value"])
-            ws_params.append(["Sample ID", self._sample_id])
-            ws_params.append(["Sample Type", self._sample_type])
+                    sensor_rows = list(csv.reader(f))
+
+            param_rows = [
+                ["Parameter", "Value"],
+                ["Sample ID", self._sample_id],
+                ["Sample Type", self._sample_type],
+            ]
             if self._sample_type == "Rectangular":
-                ws_params.append(["Width (mm)", self._width])
-                ws_params.append(["Thickness (mm)", self._thickness])
-                ws_params.append(["Gauge Length (mm)", self._gauge_length])
+                param_rows.extend([
+                    ["Width (mm)", self._width],
+                    ["Thickness (mm)", self._thickness],
+                    ["Gauge Length (mm)", self._gauge_length],
+                ])
             else:
-                ws_params.append(["Radius (mm)", self._radius])
-                ws_params.append(["Gauge Length (mm)", self._gauge_length])
-            wb.save(excel_path)
+                param_rows.extend([
+                    ["Radius (mm)", self._radius],
+                    ["Gauge Length (mm)", self._gauge_length],
+                ])
+
+            try:
+                from openpyxl import Workbook
+                wb = Workbook()
+                ws_data = wb.active
+                ws_data.title = "Sensor Data"
+                for row in sensor_rows:
+                    ws_data.append(row)
+                ws_params = wb.create_sheet("Sample Parameters")
+                for row in param_rows:
+                    ws_params.append(row)
+                wb.save(excel_path)
+            except ImportError:
+                logger.info("openpyxl not installed — writing .xlsx using built-in OOXML exporter.")
+                self._write_minimal_xlsx(
+                    excel_path,
+                    [("Sensor Data", sensor_rows), ("Sample Parameters", param_rows)],
+                )
+
             self.finished.emit()
         except Exception as e:
             self.error.emit(str(e))
@@ -342,6 +459,8 @@ class RecordingController(QObject):
         self._is_recording = False
 
     def start_record(self):
+        if self._is_recording:
+            return
         mw = self._mw
         if not mw.serial_handler.is_connected():
             QMessageBox.critical(mw, "Connection Error", "USB is disconnected! Please connect to the device.")
@@ -388,6 +507,8 @@ class RecordingController(QObject):
         self.recording_started.emit()
 
     def stop_record(self):
+        if not self._is_recording:
+            return
         mw = self._mw
         if getattr(mw, "_save_images", False):
             self._camera.worker.stop_recording()
@@ -426,21 +547,26 @@ class RecordingController(QObject):
         )
         self._export_worker.moveToThread(self._export_thread)
         self._export_thread.started.connect(self._export_worker.run)
-        self._export_worker.finished.connect(self._on_export_finished)
-        self._export_worker.error.connect(self._on_export_error)
         self._export_worker.finished.connect(self._export_thread.quit)
         self._export_worker.error.connect(self._export_thread.quit)
+        self._export_worker.finished.connect(self._on_export_finished)
+        self._export_worker.error.connect(self._on_export_error)
         self._export_thread.start()
 
+    def _shutdown_export_thread(self):
+        if hasattr(self, "_export_progress") and self._export_progress is not None:
+            self._export_progress.close()
+        if hasattr(self, "_export_thread") and self._export_thread is not None:
+            self._export_thread.quit()
+            self._export_thread.wait(3000)
+
     def _on_export_finished(self):
-        self._export_progress.close()
+        self._shutdown_export_thread()
         self._show_save_complete()
-        self._export_thread.wait()
 
     def _on_export_error(self, error_msg):
-        self._export_progress.close()
+        self._shutdown_export_thread()
         logger.error("Excel export error: %s", error_msg)
-        self._export_thread.wait()
         QMessageBox.warning(
             self._mw,
             "Excel Export Failed",

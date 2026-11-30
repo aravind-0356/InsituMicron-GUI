@@ -296,7 +296,9 @@ class DataWorker(QObject):
             if line.startswith("OVERLOAD:") or line.startswith("KILLSWITCH"):
                 self._overload_fired = True
                 self._preload_active = False
-                self.serial.send_cmd("STOP")
+                self._freeze_plots = True
+                self._is_recording = False
+                self._issue_stop()
                 if self._test_engine.state == EngineState.RUNNING:
                     self._test_engine.abort("Hardware Overload")
                 self.overload_detected.emit(line.strip())
@@ -341,6 +343,8 @@ class DataWorker(QObject):
                     if not self._overload_fired:
                         self._overload_fired = True
                         self._preload_active = False
+                        self._freeze_plots = True
+                        self._is_recording = False
                         self._issue_stop()
                         reason = f"Force Overload ({tared_load:.1f} N)"
                         logger.critical("SAFETY: %s triggered! EMERGENCY STOP issued.", reason)
@@ -431,7 +435,9 @@ class DataWorker(QObject):
                         if drop > self._break_drop_threshold:
                             self._break_persist_count_uni += 1
                             if self._break_persist_count_uni > 10:
-                                self.serial.send_cmd("STOP")
+                                self._issue_stop()
+                                self._freeze_plots = True
+                                self._is_recording = False
                                 self._break_detection_enabled = False
                                 self._preload_active = False
                                 

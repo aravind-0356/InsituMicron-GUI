@@ -21,6 +21,11 @@ except ImportError:
     cv2 = None  # type: ignore[assignment]
     HAS_CV2 = False
 
+try:
+    from PIL import Image as PILImage
+except ImportError:
+    PILImage = None  # type: ignore[assignment]
+
 # --- PyQtGraph Imports ---
 import pyqtgraph as pg
 
@@ -81,8 +86,11 @@ class ImageSaveWorker(QObject):
                         # TIFF with NO COMPRESSION (1 = no compression in OpenCV)
                         cv2.imwrite(path, img_data, [cv2.IMWRITE_TIFF_COMPRESSION, 1])
                         self.images_saved += 1
+                    elif PILImage is not None:
+                        PILImage.fromarray(img_data).save(path, compression="raw")
+                        self.images_saved += 1
                     else:
-                        logger.error("ImageSaveWorker Error: cv2 not installed.")
+                        logger.error("ImageSaveWorker Error: neither cv2 nor Pillow is installed.")
                 except Exception as e:
                     logger.error("ImageSaveWorker Error: %s", e)
                 finally:
@@ -263,7 +271,9 @@ class CameraWorker(QObject):
         Initialize camera and begin acquisition loop.
         Runs on worker thread, invoked via _do_start_stream signal.
         """
+        logger.info("CameraWorker: _start_stream invoked on worker thread.")
         if PySpin is None:
+            logger.error("CameraWorker: PySpin library not found.")
             self.error_occurred.emit("PySpin library not found.")
             return
 
@@ -271,10 +281,14 @@ class CameraWorker(QObject):
         self._ensure_save_worker_running()
 
         try:
+            logger.info("CameraWorker: Calling PySpin.System.GetInstance()...")
             self.system = PySpin.System.GetInstance()
+            logger.info("CameraWorker: Calling system.GetCameras()...")
             self._cam_list = self.system.GetCameras()
+            cam_count = self._cam_list.GetSize()
+            logger.info("CameraWorker: Cameras detected = %d", cam_count)
 
-            if self._cam_list.GetSize() == 0:
+            if cam_count == 0:
                 self.error_occurred.emit("No camera detected.")
                 self._cam_list.Clear()
                 self.system.ReleaseInstance()
@@ -312,6 +326,7 @@ class CameraWorker(QObject):
 
             self.cam.BeginAcquisition()
             self.running = True
+            logger.info("CameraWorker: Stream acquisition started.")
 
             self._processor = PySpin.ImageProcessor()
             self._frame_count = 0
@@ -323,6 +338,7 @@ class CameraWorker(QObject):
             QTimer.singleShot(0, self._acquire_frame)
 
         except Exception as e:
+            logger.error("CameraWorker: _start_stream failed: %s", e)
             self.error_occurred.emit(f"Critical Error: {e}")
             self._cleanup()
 
@@ -902,14 +918,18 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def handle_break_stop(self, msg):
-        self.serial_handler.send_cmd("STOP")
-        self.data_worker._freeze_plots = True
+        if hasattr(self.sensor_panel, "chk_bd_uni"):
+            self.sensor_panel.chk_bd_uni.blockSignals(True)
+            self.sensor_panel.chk_bd_uni.setChecked(False)
+            self.sensor_panel.chk_bd_uni.blockSignals(False)
+        if self.rec_ctrl._is_recording or self.data_worker.is_recording():
+            self.stop_record()
         QMessageBox.information(self, "Auto-Stop Triggered", msg)
 
     @Slot(str)
     def handle_overload_stop(self, msg):
-        self.serial_handler.send_cmd("STOP")
-        self.data_worker._freeze_plots = True
+        if self.rec_ctrl._is_recording or self.data_worker.is_recording():
+            self.stop_record()
         QMessageBox.critical(self, "Safety Overload", msg)
 
     @Slot(str)
