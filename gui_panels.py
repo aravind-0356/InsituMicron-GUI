@@ -82,8 +82,6 @@ def setup_plot_style(plot, title, xlabel, ylabel):
     plot.installEventFilter(filter_obj)
     plot._resize_filter = filter_obj  # Keep reference so it isn't garbage collected
 
-
-
 # =========================================================
 # CONNECTION PANEL
 # =========================================================
@@ -137,63 +135,7 @@ class ConnectionPanel(QWidget):
         """)
         layout.addWidget(self.status_label)
         
-        # --- NI-DAQ STATUS SECTION ---
-        layout.addSpacing(30)
-        daq_group = QGroupBox("NI-DAQ Device Status")
-        daq_group.setStyleSheet(f"""
-            QGroupBox {{
-                font-size: 20px;
-                font-weight: bold;
-                color: {PRIMARY_COLOR};
-                border: 2px solid #bdc3c7;
-                border-radius: 8px;
-                margin-top: 15px;
-                padding-top: 10px;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 10px;
-            }}
-        """)
-        daq_layout = QVBoxLayout(daq_group)
-        daq_layout.setContentsMargins(15, 20, 15, 15)
-        daq_layout.setSpacing(10)
-
-        # Status & Info Row
-        daq_info_row = QHBoxLayout()
-        self.daq_status_light = QLabel("●") # Status dot
-        self.daq_status_light.setStyleSheet("color: #95a5a6; font-size: 24px;")
-        
-        self.daq_info_label = QLabel("Not Detected")
-        self.daq_info_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c3e50;")
-        
-        daq_info_row.addWidget(self.daq_status_light)
-        daq_info_row.addWidget(self.daq_info_label)
-        daq_info_row.addStretch()
-        
-        self.daq_rescan_btn = QPushButton("Test / Rescan DAQ")
-        self.daq_rescan_btn.setMinimumWidth(150)
-        daq_info_row.addWidget(self.daq_rescan_btn)
-        daq_layout.addLayout(daq_info_row)
-
-        # Diagnostic Console
-        daq_layout.addWidget(QLabel("Diagnostic Console:"))
-        self.daq_console = QTextEdit()
-        self.daq_console.setReadOnly(True)
-        self.daq_console.setFixedHeight(120)
-        self.daq_console.setPlaceholderText("Click 'Test / Rescan DAQ' to check drivers and hardware...")
-        self.daq_console.setStyleSheet("""
-            background-color: #2c3e50; 
-            color: #ecf0f1; 
-            font-family: 'Consolas', monospace; 
-            font-size: 12px;
-            border-radius: 4px;
-        """)
-        daq_layout.addWidget(self.daq_console)
-        
-        daq_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        layout.addWidget(daq_group)
+        # NI-DAQ section removed
         layout.addStretch()
 
         self.setLayout(layout)
@@ -300,7 +242,6 @@ class ConnectionPanel(QWidget):
         self.disconnect_btn.setEnabled(is_connected)
         self.port_combo.setEnabled(not is_connected)
 
-
 # =========================================================
 # SAMPLE PANEL (WITH FOLDER SELECTION AND SAVE OPTIONS)
 # =========================================================
@@ -309,7 +250,6 @@ class SamplePanel(QWidget):
     output_folder_changed = Signal(str)
     save_sensor_changed = Signal(bool)
     save_images_changed = Signal(bool)
-    mode_changed = Signal(str)
 
     def __init__(self, init_sample_id="Default", init_sample_type="Rectangular", 
                  init_width=10.0, init_thick=1.0, init_rad=5.0, init_gauge=50.0, init_extra=""):
@@ -331,36 +271,6 @@ class SamplePanel(QWidget):
         title = QLabel("Test Configuration")
         title.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {PRIMARY_COLOR}; margin-bottom: 10px;")
         layout.addWidget(title, alignment=Qt.AlignCenter)
-
-        # === TEST MODE GROUP ===
-        mode_grp = QGroupBox("Test Mode")
-        mode_grp.setStyleSheet(f"""
-            QGroupBox {{
-                font-size: 22px;
-                font-weight: bold;
-                color: {PRIMARY_COLOR};
-                border: 1px solid #bdc3c7;
-                border-radius: 8px;
-                margin-top: 12px;
-                padding-top: 10px;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 8px;
-            }}
-        """)
-        mode_layout = QHBoxLayout(mode_grp)
-        mode_layout.setContentsMargins(15, 20, 15, 15)
-        mode_lbl = QLabel("Mode:")
-        mode_lbl.setStyleSheet("font-weight: bold; color: #2c3e50;")
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Uniaxial", "Biaxial"])
-        self.mode_combo.currentTextChanged.connect(self.mode_changed.emit)
-        mode_layout.addWidget(mode_lbl)
-        mode_layout.addWidget(self.mode_combo)
-        mode_layout.addStretch()
-        layout.addWidget(mode_grp)
 
         # === DOWNLOAD SETTINGS GROUP ===
         download_grp = QGroupBox("Download Settings")
@@ -458,7 +368,7 @@ class SamplePanel(QWidget):
         form_layout.addRow(id_label, self.sample_id_input)
 
         self.sample_type_combo = QComboBox()
-        self.sample_type_combo.addItems(["Rectangular", "Circular", "Biaxial"])
+        self.sample_type_combo.addItems(["Rectangular", "Circular"])
         self.sample_type_combo.setCurrentText(self._init_sample_type)
         self.sample_type_combo.currentTextChanged.connect(self.update_inputs)
 
@@ -504,19 +414,6 @@ class SamplePanel(QWidget):
         circ_f.addRow(QLabel("Gauge Length (mm):"), self.circ_gauge_inp)
         self.stack.addWidget(circ_w)
 
-        # Biaxial
-        biaxial_w = QWidget()
-        biaxial_f = QFormLayout(biaxial_w)
-        biaxial_f.setSpacing(18)
-        biaxial_f.setContentsMargins(0, 10, 0, 0)
-        
-        self.extra_dims_inp = QLineEdit(self._init_extra)
-        self.extra_dims_inp.setPlaceholderText("Enter comments or dimensions...")
-        self.extra_dims_inp.editingFinished.connect(self.push_params)
-        
-        biaxial_f.addRow(QLabel("Additional Sample Dimensions:"), self.extra_dims_inp)
-        self.stack.addWidget(biaxial_w)
-
         sample_layout.addLayout(form_layout)
         sample_layout.addWidget(self.stack)
 
@@ -545,8 +442,6 @@ class SamplePanel(QWidget):
             self.stack.setCurrentIndex(0)
         elif text == "Circular":
             self.stack.setCurrentIndex(1)
-        else:
-            self.stack.setCurrentIndex(2)
         self.push_params()
 
     def push_params(self):
@@ -558,7 +453,7 @@ class SamplePanel(QWidget):
                 "thickness": float(self.thick_inp.text()),
                 "radius": float(self.rad_inp.text()),
                 "gauge_length": float(self.rect_gauge_inp.text()) if self.stack.currentIndex() == 0 else float(self.circ_gauge_inp.text()),
-                "extra_dims": self.extra_dims_inp.text()
+                "extra_dims": ""
             }
             self.sample_parameters_changed.emit(params)
         except ValueError:

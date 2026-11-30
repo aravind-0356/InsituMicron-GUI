@@ -12,6 +12,14 @@ QWidget {{
     font-family: 'Segoe UI', Arial, sans-serif;
     font-size: 18px;
 }}
+QToolTip {{
+    background-color: #2c3e50;
+    color: white;
+    border: 1px solid #34495e;
+    border-radius: 4px;
+    padding: 5px;
+    font-size: 14px;
+}}
 QLineEdit {{
     background-color: #f4f6f7; 
     border: 1px solid #bdc3c7; 
@@ -116,6 +124,32 @@ QGroupBox::title {{
     subcontrol-position: top left; 
     padding: 0 8px;
     background-color: white;
+}}
+
+QGroupBox::indicator {{
+    width: 22px;
+    height: 22px;
+    border: 2px solid #bdc3c7;
+    border-radius: 5px;
+    background: #ffffff;
+}}
+
+QGroupBox::indicator:hover {{
+    border: 2px solid {PRIMARY_COLOR};
+}}
+
+QGroupBox::indicator:checked {{
+    border: 2px solid {PRIMARY_COLOR};
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.4, fx:0.5, fy:0.5, stop:0 {PRIMARY_COLOR}, stop:0.3 {PRIMARY_COLOR}, stop:0.31 white, stop:1 white);
+}}
+
+/* Fading effect for disabled widgets */
+QWidget:disabled {{
+    color: #95a5a6;
+}}
+QGroupBox:disabled {{
+    color: #bdc3c7;
+    border-color: #f1f2f6;
 }}
 
 QLabel {{

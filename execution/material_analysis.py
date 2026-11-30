@@ -260,6 +260,9 @@ class MaterialAnalysisEngine:
         e_stress = stress[elastic_indices]
 
         # ---- 5. Young's Modulus via linear regression -------------------
+        if np.ptp(e_strain) == 0.0:
+            result.warnings.append("Elastic region has zero strain variation — modulus fit unavailable.")
+            return result
         slope, intercept, r_value, _, _ = stats.linregress(e_strain, e_stress)
         if r_value ** 2 < 0.98:
             result.warnings.append(
@@ -320,10 +323,17 @@ class MaterialAnalysisEngine:
 
         scan_limit = min(uts_idx, len(strain) - sw)
 
+        if scan_limit <= start:
+            w = min(self.elastic_window_size, max(3, len(strain) // 4))
+            return np.arange(0, min(w, len(strain)))
+
         # Stage 1: compute local slopes
         slopes = np.zeros(len(strain))
         for i in range(start, scan_limit):
-            sl, _, _, _, _ = stats.linregress(strain[i: i + sw], stress[i: i + sw])
+            x_win = strain[i: i + sw]
+            if np.ptp(x_win) == 0.0:
+                continue
+            sl, _, _, _, _ = stats.linregress(x_win, stress[i: i + sw])
             slopes[i] = sl
 
         peak_slope_idx = int(np.argmax(slopes[start:scan_limit])) + start

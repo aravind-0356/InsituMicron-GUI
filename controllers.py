@@ -4,10 +4,11 @@ Dedicated controllers extracted from MainWindow.
 Each controller is a QObject that owns a specific domain of logic.
 """
 import os
+import re
 import csv
 import json
-import time
 import math
+import time
 
 import pyqtgraph as pg
 
@@ -18,9 +19,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from interfaces import SensorWorkerProtocol
 
-from logging_config import get_logger
+from logging_config import get_logger, get_user_config_dir
 logger = get_logger(__name__)
-
 
 # =========================================================
 # ERROR MANAGER — Device error debounce
@@ -97,155 +97,6 @@ class ErrorManager(QObject):
             msg_box.setMinimumWidth(500)
             msg_box.setStyleSheet("QTextEdit { min-width: 450px; min-height: 200px; }")
             msg_box.exec()
-
-
-# =========================================================
-# DAQ CONTROLLER — DAQ lifecycle & hot-plug polling
-# =========================================================
-class DAQController(QObject):
-    """Manages DAQ worker thread, hot-plug detection, and error handling."""
-
-    def __init__(self, daq_worker, daq_thread, error_manager, main_window):
-        super().__init__(main_window)
-        self._worker = daq_worker
-        self._thread = daq_thread
-        self._error_mgr = error_manager
-        self._mw = main_window
-        self._conn_panel = main_window.conn_panel # Reference to the UI panel
-        self._active = False
-
-        # Hot-plug polling timer
-        self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(3000)
-        self._poll_timer.timeout.connect(self._auto_start)
-        self._poll_timer.start()
-        QTimer.singleShot(500, self._auto_start)
-
-        # Connect signals
-        self._worker.daq_error.connect(self.handle_error)
-        self._worker.daq_connected.connect(self.on_daq_connected)
-        self._worker.daq_diagnostic_info.connect(self.on_diagnostic_received)
-        
-        # Connect UI buttons
-        self._conn_panel.daq_rescan_btn.clicked.connect(self.run_diagnostic)
-
-    @property
-    def is_active(self):
-        return self._active
-
-    @is_active.setter
-    def is_active(self, value):
-        self._active = value
-
-    @property
-    def worker(self):
-        return self._worker
-
-    @property
-    def thread(self):
-        return self._thread
-
-    @Slot(str)
-    def on_daq_connected(self, msg):
-        """Signal callback from DAQ thread when device successfully initiates."""
-        logger.info("DAQ connected: %s", msg)
-        self._active = True
-        self._poll_timer.stop()
-        self._update_ui_connected(msg)
-
-    @Slot(str)
-    def on_diagnostic_received(self, text):
-        """Update the diagnostic console in the Connection tab."""
-        self._conn_panel.daq_console.append(f"[{time.strftime('%H:%M:%S')}] {text}")
-        
-        # Restart polling if diagnostic didn't result in a connection and 
-        # it was stopped manually.
-        if not self._active and not self._poll_timer.isActive():
-            logger.info("DAQ diagnostic finished without connection: Restarting polling.")
-            self._poll_timer.start()
-
-    def _update_ui_connected(self, device_name):
-        """Update the UI labels for a connected state."""
-        self._conn_panel.daq_status_light.setStyleSheet("color: #2ecc71; font-size: 24px;") # Green
-        self._conn_panel.daq_info_label.setText(f"Connected: {device_name}")
-        self._conn_panel.daq_console.append(f"[{time.strftime('%H:%M:%S')}] system: Hardware initialized successfully.")
-
-    def _update_ui_disconnected(self, reason="Not Detected"):
-        """Update the UI labels for a disconnected state."""
-        self._conn_panel.daq_status_light.setStyleSheet("color: #e74c3c; font-size: 24px;") # Red
-        self._conn_panel.daq_info_label.setText(reason)
-
-    def run_diagnostic(self):
-        """Perform a full hardware and driver check (Non-blocking)."""
-        self._poll_timer.stop() # Pause polling while we do manual check
-        self._conn_panel.daq_console.clear()
-        self._conn_panel.daq_console.append(f"[{time.strftime('%H:%M:%S')}] Requested hardware diagnostic...")
-        self._worker._run_diagnostic_requested.emit()
-
-    @Slot(str)
-    def handle_error(self, error_msg):
-        """Handle DAQ errors by updating UI and logs."""
-        logger.error("DAQ Error: %s", error_msg)
-        self._active = False
-        self._update_ui_disconnected("Connection Lost")
-
-        # Stop recording if active — prevents incomplete/unclosed CSV
-        rec_note = ""
-        if self._worker.is_recording():
-            self._mw.stop_record()
-            rec_note = "\nRecording was stopped to prevent data loss."
-
-        self._error_mgr.collect("NI DAQ", f"{error_msg}{rec_note}")
-        
-        # Restart polling
-        if not self._poll_timer.isActive():
-            logger.info("DAQ Error: Restarting hot-plug polling timer.")
-            self._poll_timer.start()
-
-    def _auto_start(self):
-        """Auto-detect and start DAQ. (Non-blocking request)"""
-        if self._active:
-            return
-
-        # Only auto-start Uniaxial DAQ if system mode is Uniaxial
-        if hasattr(self._mw, '_system_mode') and self._mw._system_mode != "Uniaxial":
-            return
-        
-        from daq_handler import HAS_NIDAQMX
-        if not HAS_NIDAQMX:
-            # Silent return to avoid log noise on machines without drivers
-            return
-
-        # We request a start in 'silent' mode. If it fails to find device,
-        # it won't pop up a critical dialog, just emit log/signals.
-        QTimer.singleShot(0, lambda: self._worker.request_start(silent=True))
-
-    def start(self):
-        """Manually start DAQ acquisition."""
-        from daq_handler import HAS_NIDAQMX
-        if not HAS_NIDAQMX:
-            QMessageBox.critical(
-                self._mw, "Driver Not Found",
-                "NI-DAQmx driver is not installed.\n\n"
-                "Please install from ni.com and restart the application."
-            )
-            return
-        QTimer.singleShot(0, lambda: self._worker.request_start(silent=False))
-
-    def stop(self):
-        """Stop DAQ acquisition."""
-        self._active = False
-        self._worker.stop_acquisition()
-
-    def shutdown(self):
-        """Clean shutdown of DAQ thread."""
-        if self._active:
-            self._worker.stop_acquisition()
-        self._thread.quit()
-        self._thread.wait()
-
-
-from logging_config import get_user_config_dir
 
 # =========================================================
 # HOMING CONTROLLER — encoder-based homing state machine
@@ -423,110 +274,9 @@ class HomingController(QObject):
                                         f"Home position reached!\n{curr_mm:.4f} mm ({curr:,} pulses)")
                 return
 
-
 # =========================================================
 # PRELOAD CONTROLLER — preload sequencing
 # =========================================================
-class PreloadController(QObject):
-    """Manages preload command sequencing for biaxial and uniaxial modes."""
-
-    def __init__(self, serial_handler, data_worker: 'SensorWorkerProtocol', daq_worker: 'SensorWorkerProtocol', cdaq_worker: 'SensorWorkerProtocol', main_window):
-        super().__init__(main_window)
-        self._serial = serial_handler
-        self._data_worker = data_worker
-        self._daq_worker = daq_worker
-        self._cdaq_worker = cdaq_worker
-        self._mw = main_window
-        self._sequence_cmds: list[tuple[str, int]] = []
-        self._target_load = 0.0
-        self._preload_type = ""
-
-    def start_preload(self, mode, target, rpm):
-        """Start biaxial preload."""
-        self._target_load = target
-        self._preload_type = f"Biaxial ({mode})"
-        # Unfreeze plots when preload starts 
-        self._data_worker.set_freeze_plots(False)
-        self._daq_worker.set_freeze_plots(False)
-        self._cdaq_worker.set_freeze_plots(False)
-
-        if not self._serial.is_connected():
-            QMessageBox.critical(self._mw, "Connection Error",
-                                 "USB is disconnected! Please connect to the device.")
-            return
-
-        indices = []
-        if mode == "X":
-            indices = [2, 3]
-        elif mode == "Y":
-            indices = [0, 1]
-        elif mode == "ALL":
-            indices = [0, 1, 2, 3]
-
-        self._sequence_cmds = []
-        for i in indices:
-            self._sequence_cmds.append((f"VEL{i + 1}:{rpm}", 10))
-            self._sequence_cmds.append((f"STARTM{i + 1}", 10))
-
-        self._cdaq_worker.request_configure_preload(target, indices)
-        self._process_commands()
-
-    def start_uni_preload(self, target, rpm):
-        """Start preload on the single Uniaxial motor."""
-        self._target_load = target
-        self._preload_type = "Uniaxial"
-        
-        # Unfreeze plots when preload starts 
-        self._data_worker.set_freeze_plots(False)
-        self._daq_worker.set_freeze_plots(False)
-
-        if not self._serial.is_connected():
-            QMessageBox.critical(self._mw, "Connection Error",
-                                 "USB is disconnected! Please connect to the device.")
-            return
-
-        current_load = self._daq_worker.get_current_load()
-        speed = abs(rpm)
-        velocity = speed if target > current_load else -speed
-
-        self._serial.send_cmd(f"VEL:{velocity}")
-        self._serial.send_cmd("START")
-        self._daq_worker.set_motor_direction(1 if velocity > 0 else -1)
-
-        self._daq_worker.request_configure_preload(target, [0])
-        logger.info("Uniaxial PRELOAD armed - Target: %.1f N, Speed: %d RPM (auto-dir: %d)",
-                    target, speed, velocity)
-
-    def handle_daq_preload_finished(self):
-        """DAQ detected preload target reached — stop the motor."""
-        self._serial.send_cmd("STOP")
-        self._daq_worker.set_motor_direction(0)
-        logger.info("DAQ Preload target reached — motor STOPPED")
-        
-        QMessageBox.information(
-            self._mw, "Preload Complete",
-            f"Preload successful at {self._target_load} N.\nUniaxial motor stopped."
-        )
-
-    def handle_data_preload_finished(self):
-        """cDAQWorker detected biaxial preload target reached."""
-        logger.info("Biaxial Preload sequence COMPLETE.")
-        
-        QMessageBox.information(
-            self._mw, "Preload Complete",
-            f"Preload successful at {self._target_load} N.\n{self._preload_type} motor(s) stopped."
-        )
-
-    def _process_commands(self):
-        """Send queued preload commands with delays."""
-        if not self._sequence_cmds:
-            return
-        cmd, delay = self._sequence_cmds.pop(0)
-        self._serial.send_cmd(cmd)
-        if self._sequence_cmds:
-            QTimer.singleShot(delay, self._process_commands)
-
-
 # =========================================================
 # EXCEL EXPORT WORKER (Background Thread)
 # =========================================================
@@ -535,214 +285,144 @@ class ExcelExportWorker(QObject):
     finished = Signal()
     error = Signal(str)
 
-    def __init__(self, save_dir, sample_id, sample_type, system_mode,
-                 width, thickness, radius, gauge_length, extra_dims):
+    def __init__(self, save_dir, sample_id, sample_type, width, thickness, radius, gauge_length):
         super().__init__()
         self._save_dir = save_dir
         self._sample_id = sample_id
         self._sample_type = sample_type
-        self._system_mode = system_mode
         self._width = width
         self._thickness = thickness
         self._radius = radius
         self._gauge_length = gauge_length
-        self._extra_dims = extra_dims
 
     @Slot()
     def run(self):
         try:
             from openpyxl import Workbook
-
             excel_path = os.path.join(self._save_dir, "test_results.xlsx")
             csv_path = os.path.join(self._save_dir, "test_result(csv format).csv")
-
             wb = Workbook()
-
             ws_data = wb.active
             ws_data.title = "Sensor Data"
-
             if os.path.exists(csv_path):
-                with open(csv_path, 'r', encoding='utf-8') as f:
+                with open(csv_path, "r", encoding="utf-8") as f:
                     reader = csv.reader(f)
                     for row in reader:
                         ws_data.append(row)
-
             ws_params = wb.create_sheet("Sample Parameters")
             ws_params.append(["Parameter", "Value"])
             ws_params.append(["Sample ID", self._sample_id])
             ws_params.append(["Sample Type", self._sample_type])
-            ws_params.append(["Mode", self._system_mode])
-
             if self._sample_type == "Rectangular":
                 ws_params.append(["Width (mm)", self._width])
                 ws_params.append(["Thickness (mm)", self._thickness])
                 ws_params.append(["Gauge Length (mm)", self._gauge_length])
-            elif self._sample_type == "Biaxial":
-                ws_params.append(["Additional Dimensions", self._extra_dims])
             else:
                 ws_params.append(["Radius (mm)", self._radius])
                 ws_params.append(["Gauge Length (mm)", self._gauge_length])
-
             wb.save(excel_path)
-            logger.info("Excel summary created: %s", excel_path)
-
             self.finished.emit()
         except Exception as e:
             self.error.emit(str(e))
-
 
 # =========================================================
 # RECORDING CONTROLLER — start/stop, folder, CSV/Excel
 # =========================================================
 class RecordingController(QObject):
-    """Manages recording lifecycle: validation, folder creation, CSV, Excel export."""
-
     recording_started = Signal()
     recording_stopped = Signal()
 
-    def __init__(self, main_window, data_worker: 'SensorWorkerProtocol', daq_controller, cdaq_worker: 'SensorWorkerProtocol', camera_panel):
+    def __init__(self, main_window, data_worker, camera_panel):
         super().__init__(main_window)
         self._mw = main_window
         self._data_worker = data_worker
-        self._daq_ctrl = daq_controller
-        self._cdaq_worker = cdaq_worker
         self._camera = camera_panel
         self.current_save_dir = ""
         self.manual_captures_dir = None
         self._is_recording = False
 
     def start_record(self):
-        """Pre-selection validation and immediate folder/file creation."""
         mw = self._mw
-
-        # VALIDATION: Check connection
-        if mw._system_mode == "Uniaxial":
-            if not self._daq_ctrl.is_active:
-                QMessageBox.critical(
-                    mw, "DAQ Not Connected",
-                    "NI DAQ is not acquiring data.\n\n"
-                    "Please start DAQ acquisition before recording."
-                )
-                return
-        else:
-            if not mw.serial_handler.is_connected():
-                QMessageBox.critical(mw, "Connection Error",
-                                     "USB is disconnected! Please connect to the device.")
-                return
-
-        # VALIDATION: Check camera stream if saving images
+        if not mw.serial_handler.is_connected():
+            QMessageBox.critical(mw, "Connection Error", "USB is disconnected! Please connect to the device.")
+            return
         if mw._save_images and not self._camera.is_live():
-            QMessageBox.critical(mw, "Camera Error",
-                                 "Camera feed is not live! Please start the stream in 'Image Setup' tab.")
+            QMessageBox.critical(mw, "Camera Error", "Camera feed is not live! Please start the stream in Image Setup tab.")
             return
-
-        # VALIDATION: Check if output folder has been selected
-        if not mw._output_folder:
-            QMessageBox.critical(
-                mw, "No Output Folder Selected",
-                "Please select an output folder in the Test Configuration screen before starting recording."
-            )
+        if not getattr(mw, "_output_folder", None):
+            QMessageBox.critical(mw, "No Output Folder Selected", "Please select an output folder before starting recording.")
             return
-
-        # VALIDATION: Check at least one save option
-        if not mw._save_sensor_data and not mw._save_images:
-            QMessageBox.critical(
-                mw, "No Save Options Selected",
-                "Please select at least one save option (Sensor Data or Camera Images) in the Test Configuration screen."
-            )
+        if not getattr(mw, "_save_sensor_data", False) and not getattr(mw, "_save_images", False):
+            QMessageBox.critical(mw, "No Save Options Selected", "Please select at least one save option.")
             return
-
-        # Create timestamped test folder
         timestamp = time.strftime("%Y%m%d_%H%M%S")
-        test_folder_name = f"{mw._sample_id}_{timestamp}"
+        raw_id = getattr(mw, '_sample_id', 'Test') or 'Test'
+        safe_id = re.sub(r'[<>:"/\\|?*]+', '_', raw_id).strip() or 'Test'
+        test_folder_name = f"{safe_id}_{timestamp}"
         self.current_save_dir = os.path.join(mw._output_folder, test_folder_name)
-
         try:
             os.makedirs(self.current_save_dir, exist_ok=True)
-            
-            # Always create Manual captures folder for the test session
             self.manual_captures_dir = os.path.join(self.current_save_dir, "Manual_Image_Captures")
             os.makedirs(self.manual_captures_dir, exist_ok=True)
-
             if mw._save_images:
                 self.images_dir = os.path.join(self.current_save_dir, "Auto_Record_Image_Captures")
                 os.makedirs(self.images_dir, exist_ok=True)
             else:
                 self.images_dir = None
-            logger.info("Created test folder: %s", self.current_save_dir)
         except Exception as e:
             QMessageBox.critical(mw, "Folder Creation Error", f"Failed to create test folder:\n{e}")
             return
-
-        # Start Camera Recording
-        if mw._save_images and self.images_dir:
+        if mw._save_images and getattr(self, "images_dir", None):
             self._camera.worker.start_recording(self.images_dir)
-
-        # Start Data Recording
         csv_path = ""
-        if mw._save_sensor_data:
+        if getattr(mw, "_save_sensor_data", False):
             csv_path = os.path.join(self.current_save_dir, "test_result(csv format).csv")
-
-        if mw._system_mode == "Uniaxial" and self._daq_ctrl.is_active:
-            self._daq_ctrl.worker.request_start_recording(csv_path)
-        else:
-            self._cdaq_worker.request_start_recording(csv_path, mw._system_mode)
-
-        # Update UI
-        mw.sensor_panel.set_recording_state(True)
-        mw.dashboard_panel.bl_graph_combo.setEnabled(False)
-
-        recording_info = []
-        if mw._save_sensor_data:
-            recording_info.append("Sensor Data")
-        if mw._save_images:
-            recording_info.append("Camera Images")
-        logger.info("Recording started: %s", ', '.join(recording_info))
-        mw.dashboard_panel.start_rec_timer()
+        img_pass_dir = self.images_dir if getattr(self, "images_dir", None) and mw._save_images else ""
+        self._data_worker.request_start_recording(csv_path, img_pass_dir)
+        if hasattr(mw, "sensor_panel") and hasattr(mw.sensor_panel, "set_recording_state"):
+            mw.sensor_panel.set_recording_state(True)
+        if hasattr(mw, "dashboard_panel"):
+            mw.dashboard_panel.bl_graph_combo.setEnabled(False)
+            mw.dashboard_panel.start_rec_timer()
         self._is_recording = True
         self.recording_started.emit()
 
     def stop_record(self):
-        """Stop recording and close files, then create Excel summary."""
         mw = self._mw
-
-        if mw._save_images:
+        if getattr(mw, "_save_images", False):
             self._camera.worker.stop_recording()
-
-        self._daq_ctrl.worker.stop_recording()
         self._data_worker.stop_recording()
-        self._cdaq_worker.stop_recording()
-
-        mw.sensor_panel.set_recording_state(False)
-        mw.dashboard_panel.bl_graph_combo.setEnabled(True)
-        mw.dashboard_panel.stop_rec_timer()
-
-        if mw._save_sensor_data:
+        if hasattr(mw, "sensor_panel") and hasattr(mw.sensor_panel, "set_recording_state"):
+            mw.sensor_panel.set_recording_state(False)
+        if hasattr(mw, "dashboard_panel"):
+            mw.dashboard_panel.bl_graph_combo.setEnabled(True)
+            mw.dashboard_panel.stop_rec_timer()
+        if getattr(mw, "_save_sensor_data", False):
             self._run_excel_export()
         else:
             self._show_save_complete()
-
         self._is_recording = False
         self.manual_captures_dir = None
         self.recording_stopped.emit()
 
     def _run_excel_export(self):
-        """Run Excel export in background thread with progress dialog."""
         mw = self._mw
-        self._export_progress = QProgressDialog(
-            "Exporting data to Excel...", None, 0, 0, mw)
+        self._export_progress = QProgressDialog("Exporting data to Excel...", None, 0, 0, mw)
         self._export_progress.setWindowTitle("Saving")
         self._export_progress.setMinimumWidth(320)
         self._export_progress.setMinimumDuration(0)
         self._export_progress.setCancelButton(None)
         self._export_progress.setModal(True)
         self._export_progress.show()
-
         self._export_thread = QThread()
         self._export_worker = ExcelExportWorker(
-            self.current_save_dir, mw._sample_id, mw._sample_type,
-            mw._system_mode, mw._sample_width, mw._sample_thickness,
-            mw._sample_radius, mw._sample_gauge_length, mw._sample_extra_dims
+            self.current_save_dir, 
+            getattr(mw, "_sample_id", "Test"),
+            getattr(mw, "_sample_type", "Rectangular"),
+            getattr(mw, "_sample_width", 0),
+            getattr(mw, "_sample_thickness", 0),
+            getattr(mw, "_sample_radius", 0),
+            getattr(mw, "_sample_gauge_length", 0)
         )
         self._export_worker.moveToThread(self._export_thread)
         self._export_thread.started.connect(self._export_worker.run)
@@ -753,35 +433,27 @@ class RecordingController(QObject):
         self._export_thread.start()
 
     def _on_export_finished(self):
-        """Called when Excel export completes successfully."""
         self._export_progress.close()
         self._show_save_complete()
-        self._export_worker.deleteLater()
-        self._export_thread.deleteLater()
+        self._export_thread.wait()
 
     def _on_export_error(self, error_msg):
-        """Called when Excel export fails."""
         self._export_progress.close()
         logger.error("Excel export error: %s", error_msg)
-        self._show_save_complete()
-        self._export_worker.deleteLater()
-        self._export_thread.deleteLater()
+        self._export_thread.wait()
+        QMessageBox.warning(
+            self._mw,
+            "Excel Export Failed",
+            f"Raw CSV data was saved to:\n{self.current_save_dir}\n\n"
+            f"However, Excel (.xlsx) export failed:\n{error_msg}"
+        )
 
     def _show_save_complete(self):
-        """Show the recording saved popup."""
         mw = self._mw
         saved_items = []
-        if mw._save_sensor_data:
-            saved_items.append("Sensor data (Excel)")
-        if mw._save_images:
-            saved_items.append("Camera images")
-
-        QMessageBox.information(
-            mw, "Recording Saved",
-            f"{' and '.join(saved_items)} saved to:\n\n{self.current_save_dir}"
-        )
-        logger.info("Recording stopped. All files closed.")
-
+        if getattr(mw, "_save_sensor_data", False): saved_items.append("Sensor data (Excel)")
+        if getattr(mw, "_save_images", False): saved_items.append("Camera images")
+        QMessageBox.information(mw, "Recording Saved", f"{' and '.join(saved_items)} saved to:\n\n{self.current_save_dir}")
 
 # =========================================================
 # CAPTURE CONTROLLER — manual single-image capture
@@ -872,7 +544,6 @@ class CaptureController(QObject):
         self._camera.worker.request_capture(save_path)
         logger.info("Manual capture requested: %s", save_path)
 
-
 # =========================================================
 # GRAPH CONTROLLER — dashboard curves & graph type switching
 # =========================================================
@@ -944,18 +615,6 @@ class GraphController(QObject):
             self._dash._on_bl_graph_switch("Load vs Displacement")
             return
         self._bl_graph_mode = mode
-        
-        # If test is finished/idle but we have data in memory, instantly refresh the plot
-        if self._mw._time_data:
-            data = {
-                "mode": "Biaxial" if self._mw._sample_type == "Biaxial" else "Uniaxial",
-                "time": self._mw._time_data,
-                "uni_L": self._mw._load_data,
-                "uni_D": self._mw._disp_data,
-                "bi_L": self._mw._bi_load_data,
-                "_source": "internal_refresh"
-            }
-            self.update_graphs(data)
 
     def _get_cross_section_area(self):
         """Calculate cross-sectional area based on sample type."""
@@ -967,38 +626,36 @@ class GraphController(QObject):
 
     @Slot(dict)
     def update_graphs(self, data):
-        """Route plot data to the correct dashboard curves."""
-        # Ignore serial-sourced data when DAQ is active
-        if data.get("_source") == "serial" and self._mw.daq_ctrl.is_active:
-            return
+        """Route uniaxial plot data to the Test Setup and Dashboard curves."""
+        time_arr = data.get("time", [])
+        uni_l = data.get("uni_L", [])
+        uni_d = data.get("uni_D", [])
 
-        if data["mode"] == "Uniaxial":
-            # Main sensor page curve (handled by MainWindow)
-            if self._mw.uni_curve is not None:
-                self._mw.uni_curve.setData(data["time"], data["uni_L"])
+        # Main Test Setup Load vs Time curve
+        if hasattr(self._mw, "uni_curve") and self._mw.uni_curve is not None:
+            self._mw.uni_curve.setData(time_arr, uni_l)
 
-            if self.uni_curve is not None:
-                self.uni_curve.setData(data["time"], data["uni_L"])
+        if self.uni_curve is not None:
+            self.uni_curve.setData(time_arr, uni_l)
 
-            uni_d = data.get("uni_D", [])
+        if self.uni_ld_curve is not None and uni_d:
+            if self._bl_graph_mode == "Stress vs Strain":
+                area = self._get_cross_section_area()
+                gauge = self._mw._sample_gauge_length
+                if area > 0 and gauge > 0:
+                    stress = [l / area for l in uni_l]
+                    strain = [d / gauge for d in uni_d]
+                    self.uni_ld_curve.setData(strain, stress)
+            else:
+                self.uni_ld_curve.setData(uni_d, uni_l)
 
-            if self.uni_ld_curve is not None and uni_d:
-                if self._bl_graph_mode == "Stress vs Strain":
-                    area = self._get_cross_section_area()
-                    gauge = self._mw._sample_gauge_length
-                    if area > 0 and gauge > 0:
-                        stress = [l / area for l in data["uni_L"]]
-                        strain = [d / gauge for d in uni_d]
-                        self.uni_ld_curve.setData(strain, stress)
-                else:
-                    self.uni_ld_curve.setData(uni_d, data["uni_L"])
+        if self.uni_dt_curve is not None and uni_d:
+            self.uni_dt_curve.setData(time_arr, uni_d)
 
-            if self.uni_dt_curve is not None and uni_d:
-                self.uni_dt_curve.setData(data["time"], uni_d)
-        else:
-            for i in range(4):
-                if i < len(data["bi_L"]) and data["time"] and data["bi_L"][i]:
-                    if i < len(self._mw.bi_curves) and self._mw.bi_curves[i] is not None:
-                        self._mw.bi_curves[i].setData(data["time"], data["bi_L"][i])
-                    if i < len(self.bi_curves) and self.bi_curves[i] is not None:
-                        self.bi_curves[i].setData(data["time"], data["bi_L"][i])
+class TestMethodController(QObject):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+class PIDConfigController(QObject):
+    def __init__(self, parent=None):
+        super().__init__(parent)

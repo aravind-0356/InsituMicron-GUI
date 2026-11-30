@@ -83,7 +83,11 @@ class SerialHandler(QObject):
             try:
                 with self._write_lock:
                     self.ser.write((cmd + "\n").encode('utf-8'))
-                logger.debug("[TX] %s", cmd)
+                    self.ser.flush()
+                if cmd.startswith(("START", "STOP", "VEL:")):
+                    logger.info("[TX] %s", cmd)
+                else:
+                    logger.debug("[TX] %s", cmd)
             except serial.SerialException as e:
                 logger.error("[Serial TX Error] %s - Disconnecting due to error.", e)
                 self.disconnect()
@@ -91,6 +95,12 @@ class SerialHandler(QObject):
                 logger.error("[Serial TX Error] An unexpected error occurred during send: %s", e)
         else:
             logger.warning("[TX Failed] Not connected. Command: %s", cmd)
+
+    def send_velset(self, rpm: int):
+        """
+        Send VELSET command to adjust motor speed on the fly.
+        """
+        self.send_cmd(f"VELSET:{int(rpm)}")
 
     def read_loop(self):
         logger.info("read_loop STARTED.")

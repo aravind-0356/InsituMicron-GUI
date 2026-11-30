@@ -28,7 +28,6 @@ a = Analysis(
     binaries=ni_binaries + nt_binaries + ox_binaries + cl_binaries + dep_binaries + ht_binaries + dc_binaries + rq_binaries + te_binaries + tz_binaries + pkg_binaries + ps_binaries + cv_binaries + rl_binaries + sp_binaries + pg_binaries + ser_binaries + pil_binaries + np_binaries,
     datas=[
         ('LICENSES', 'LICENSES'),
-        ('config', 'config'),
         ('app_icon.ico', '.'),
         ('InsituMicronlogo.jpg', '.'),
     ] + ni_datas + nt_datas + ox_datas + cl_datas + dep_datas + ht_datas + dc_datas + rq_datas + te_datas + tz_datas + pkg_datas + ps_datas + cv_datas + rl_datas + sp_datas + pg_datas + ser_datas + pil_datas + np_datas + copy_metadata('nidaqmx') + copy_metadata('nitypes') + copy_metadata('python-decouple') + copy_metadata('openpyxl') + copy_metadata('reportlab') + copy_metadata('scipy') + copy_metadata('pyqtgraph') + copy_metadata('packaging') + copy_metadata('pillow'),
@@ -76,7 +75,6 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon='app_icon.ico',
-    version='file_version_info.txt',
 )
 
 coll = COLLECT(

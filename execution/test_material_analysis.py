@@ -15,8 +15,6 @@ import os
 sys.path.insert(0, os.path.dirname(__file__))   # ensure execution/ is on path
 
 import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.gridspec as gridspec
 
 from material_analysis import MaterialAnalysisEngine
 
@@ -222,6 +220,17 @@ def plot_result(ax, result, title):
     ax.set_ylim(bottom=0)
 
 
+def make_compression_data(n_points: int = 500, noise_level: float = 0.5):
+    """
+    Simulated Compression Test — purely negative load and displacement values.
+    Should yield properties equal to Mild Steel in absolute magnitude.
+    """
+    load, disp, area, gauge, _ = make_steel_data(n_points, noise_level)
+    # Invert to simulate a compression test
+    load_neg = [-v for v in load]
+    disp_neg = [-v for v in disp]
+    return load_neg, disp_neg, area, gauge, "Simulated Compression"
+
 # ---------------------------------------------------------------------------
 # Main test runner
 # ---------------------------------------------------------------------------
@@ -238,11 +247,20 @@ def run_tests():
         make_steel_data(),
         make_aluminium_data(),
         make_polymer_data(),
+        make_compression_data(),
     ]
 
-    fig = plt.figure(figsize=(18, 6))
-    fig.suptitle("InsituMicron — Material Analysis Engine Test", fontsize=14, fontweight='bold')
-    gs  = gridspec.GridSpec(1, 3, figure=fig, wspace=0.35)
+    try:
+        import matplotlib.pyplot as plt
+        import matplotlib.gridspec as gridspec
+        
+        fig = plt.figure(figsize=(24, 6))
+        fig.suptitle("InsituMicron — Material Analysis Engine Test", fontsize=14, fontweight='bold')
+        gs  = gridspec.GridSpec(1, 4, figure=fig, wspace=0.35)
+        has_mpl = True
+    except ImportError:
+        has_mpl = False
+        print("Matplotlib not found, skipping plots.")
 
     for col, (load, disp, area, gauge, name) in enumerate(datasets):
         print(f"\n{'='*55}")
@@ -252,16 +270,23 @@ def run_tests():
 
         result = engine.analyse(load, disp, area, gauge)
         print(result.summary())
+        
+        # Simple assertion for compression to verify absolute value handling worked
+        if name == "Simulated Compression":
+            assert result.youngs_modulus > 0, "Modulus should be positive!"
+            assert result.yield_stress > 0, "Yield stress should be positive!"
+            print("  -> Verification Passed: Compression data yielded positive absolute properties.")
 
-        ax = fig.add_subplot(gs[col])
-        plot_result(ax, result, name)
+        if has_mpl:
+            ax = fig.add_subplot(gs[col])
+            plot_result(ax, result, name)
 
-    plt.tight_layout()
-    out_path = os.path.join(os.path.dirname(__file__), "test_output_stress_strain.png")
-    plt.savefig(out_path, dpi=150, bbox_inches='tight')
-    print(f"\n[OK] Plot saved -> {out_path}")
-    plt.show()
-
+    if has_mpl:
+        plt.tight_layout()
+        out_path = os.path.join(os.path.dirname(__file__), "test_output_stress_strain.png")
+        plt.savefig(out_path, dpi=150, bbox_inches='tight')
+        print(f"\n[OK] Plot saved -> {out_path}")
+        plt.show()
 
 if __name__ == "__main__":
     run_tests()

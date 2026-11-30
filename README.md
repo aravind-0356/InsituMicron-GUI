@@ -1,250 +1,242 @@
-# InsituMicron GUI — v3.2
+# InsituMicron GUI - v4.1 (IITM LAB Uniaxial System)
 
-> Desktop control & data acquisition GUI for the **InsituMicron in-situ mechanical testing system**.  
-> Deployed at **IIT Patna** for the Uniaxial mechanical test rig.
-
----
-
-## Releases & Download
-
-Pre-compiled standard installers for Windows are distributed via GitHub Releases.
-- Visit the [Releases](https://github.com/aravind-0356/InsituMicron-GUI/releases) page to download the latest setup installer (`InsituMicron_GUI_v3.2_Setup.exe`).
-- Run the installer to install the desktop application. Administrator access is no longer required to run the application (settings are saved to `%APPDATA%`).
+> Production-grade desktop control, real-time data acquisition, and material analysis software for the **InsituMicron Uniaxial Universal Testing Machine (UTM)**.  
+> Official Repository: [https://github.com/aravind-0356/InsituMicron-GUI](https://github.com/aravind-0356/InsituMicron-GUI)  
+> Version: **v4.1.1 (Tier-1 Development)**  
+> Target Deployment: **IITM LAB UNIAXIAL SYSTEM ONLY**
 
 ---
 
-## Deployment Site
-
-| Field | Details |
-|-------|---------|
-| **Institution** | IIT Patna |
-| **Rig Type** | Uniaxial (primary), Biaxial (legacy UI retained) |
-| **Hardware** | NI-DAQ USB-6001 (sensors) + STM32 over USB-Serial (motor control) |
-| **Sensor Interface** | NI-DAQmx hardware-timed analog acquisition (AI0: Load, AI1: LVDT Displacement) |
-| **Illumination** | Edmund Optics SL162-WHIIC Coaxial Spot Light, controlled via NI-DAQ AO0 (0–10 V DC) |
+> [!IMPORTANT]
+> ### SYSTEM DEPLOYMENT MATRIX AND SCOPE NOTICE
+> - **v4.1 (This Software Release)**: Configured, tuned, and validated **exclusively for the IITM LAB UNIAXIAL system**. All legacy biaxial panels, NI-DAQmx hardware dependencies, and CDAQ modules have been permanently removed.
+> - **v3.2**: Maintained strictly and used for **IIT PATNA and IITM LAB BIAXIAL only**.
+>
+> Never deploy v4.1 on Biaxial or NI-DAQ hardware rigs. Operating parameters, kinematics, Modbus registers, and sensor communication protocols in this repository are hardwired to the IITM Lab Uniaxial electromechanical frame.
 
 ---
 
-## Key Changes from V2.1.1
+## 1. Summary of Changes: v3.2 to v4.1
 
-| Area | V2.1.1 (IIT Jammu) | V3.2 (IIT Patna) |
-|------|-------------------|-------------------|
-| **Primary sensor interface** | STM32 + ADS1115 (I2C ADC), streamed over serial | NI-DAQ USB-6001 hardware-timed acquisition via `nidaqmx` |
-| **Load channel** | ADS1115 on STM32, serial packet | NI-DAQ AI0 (differential), ±5V, calibrated via linear interpolation |
-| **Displacement channel** | ADS1115 on STM32, serial packet | NI-DAQ AI1 (differential), LVDT ±5V, calibrated via linear interpolation |
-| **Acquisition rate** | Serial poll rate (firmware-dependent) | Hardware-timed 1000 Hz continuous, with 50-sample moving average + median-3 filter |
-| **Stress-Strain graph** | Not present | Added: dropdown to switch between **Load vs. Displacement** and **Stress vs. Strain** |
-| **Graph in dashboard** | Not present | `pyqtgraph` live plot embedded in uniaxial test view |
-| **Architecture** | Monolithic (`gui.py` owns all logic) | Refactored: `controllers.py` (business logic), `daq_handler.py` (DAQ worker), `interfaces.py` (shared protocol) |
-| **Theme** | Global stylesheet inlined in `main.py` | Extracted to `theme.py` module |
-| **App icon** | Not set at runtime | Loaded at startup via `resource_path()` for packaged exe compatibility |
-| **Safety limit** | None | 5000 N hard safety limit — auto-stops motor at overload (compression or tension) via DAQ real-time read |
-| **Preload logic** | Serial-only (firmware handles it) | DAQ-driven: load cell read by `DAQWorker` in real time, motor stopped via serial on target reached |
+The table below outlines the complete architectural, electrical, and control divergence between legacy v3.2 and production v4.1:
+
+| Architectural Area | Legacy v3.2 (IIT Patna / IITM Biaxial) | Production v4.1 (IITM Lab Uniaxial Only) |
+|---|---|---|
+| **Target Deployment** | IIT Patna (Uniaxial) and IITM Lab (Biaxial) | **IITM LAB UNIAXIAL system only** |
+| **Testing Scope** | Uniaxial (primary) with legacy Biaxial UI retained | **Strictly Uniaxial only**. All multi-axis code permanently removed |
+| **Sensor Interface** | NI-DAQ USB-6001 analog voltage acquisition (AI0, AI1) | **Pure Embedded Digital**: Seetharaman load cell (I2C2) + Micro-Epsilon LVDT (USART3) |
+| **External DAQ Hardware** | Required (NI-DAQmx runtime, USB-6001 card, analog breakout) | **Stripped completely**: 0 external DAQ card dependencies; direct STM32 telemetry |
+| **Actuator & Drive** | Generic velocity drive commands via UART | **Leadshine ELD2-RS7020B** DC servo driver via isolated Modbus RTU (USART1, 115200 8N2) |
+| **Motor & Feedback** | Standard stepper/servo without absolute feedback | **Leadshine ELVM4010V48EH-M17-HD** servo motor with 17-bit magnetic multiturn absolute encoder |
+| **Encoder Memory** | None (position lost on power-off) | **Battery-backed multiturn memory** (CABLE-BMAD*M*-223, 3+ year battery lifespan) |
+| **Mechanical Kinematics** | Direct drive / generic lead screw | **800:1 planetary gearbox reduction** + 3.0 mm pitch lead screw (0.375 nm/pulse resolution) |
+| **Crosshead Speed Range** | Uncalibrated RPM | **0.001 to 11.25 mm/min** (0.1875 mm/s max at 3000 RPM; conversion: `RPM = mm/min * 266.6667`) |
+| **Electrical Safety** | Software-only threshold stop in DAQWorker | **Hardwired 230V AC Schneider contactor latching (K1)** + PB4 Modbus STOP interlock + dual software bounds |
+| **Closed-Loop Control** | Manual jog and basic preload auto-stop | **Independent Force & Displacement PID loops** (`PIDController`) with live `VELSET:` writes (~2 ms) |
+| **Multi-Phase Testing** | Single manual test execution | **TestEngine FSM** supporting multi-phase test recipes (`.utm` JSON format in `methods/`) |
+| **Material Analysis** | Post-test raw CSV / Excel export only | **Integrated MaterialAnalysisEngine** (SciPy modulus, yield, UTS, toughness) + automated PDF reporter |
+| **Illumination Control** | Edmund Optics coaxial spot light via DAQ AO0 (0-10V) | **Stripped**: Machine vision handled via FLIR USB3 industrial camera under PySpin SDK |
 
 ---
 
-## Hardware Architecture
+## 2. Safety Systems and Electrical Interlocks
 
-### Uniaxial Mode (Primary)
+Safety-critical hardware and firmware interlocks take precedence over all software commands:
 
 ```
-NI-DAQ USB-6001
-  ├── AI0 (Differential): Load Cell Amplifier output → Load (N)
-  │     Calibration: -10V → -9810N,  +10V → +9810N  (configurable in Settings)
-  ├── AI1 (Differential): LVDT Conditioner output → Displacement (mm)
-  │     Calibration: 2V → 0mm, 10V → 10mm  (configurable in Settings)
-  └── AO0: Edmund Optics SL162-WHIIC Coaxial Spot Light intensity (0–10V DC)
-
-STM32 (USB-Serial)
-  └── Motor controller: VEL/START/STOP commands for single-axis servo
-```
-
-#### DAQ Signal Chain (per sample, 1000 Hz)
-```
-Raw voltage (AI0/AI1)
-  → Linear interpolation (voltage → N or mm)
-  → Median filter (window-3, per channel)
-  → Moving average (window-50, per channel)
-  → Tare offset subtracted
-  → Rate-limited emission: UI @ 30 Hz, Plot @ 10 Hz
-```
-
-### Biaxial Mode (Legacy UI Retained)
-- Same 4-motor + axial panel as V2.1.1 retained in UI (not the primary deployment target at IIT Patna)
-- Biaxial sensor data still sourced from STM32 serial stream (unchanged from V2.1.1)
-
----
-
-## New: Stress vs. Strain Graph
-
-The uniaxial test dashboard now includes a **graph type selector**:
-
-| Graph Type | X-Axis | Y-Axis |
-|------------|--------|--------|
-| Load vs. Displacement | Displacement (mm) | Load (N) |
-| Stress vs. Strain | Strain (mm/mm or %) | Stress (MPa) |
-
-**Stress and Strain calculations** are based on user-entered sample dimensions (cross-sectional area, gauge length). Sample types supported: Rectangular and Cylindrical.
-
-> **Note**: Graph type is locked once recording begins to prevent mid-test data inconsistency.
-
----
-
-## New: Light Intensity Control
-
-A dedicated **Light Intensity Controller** module (`light_controller.py`) drives the **Edmund Optics SL162-WHIIC Coaxial Spot Light** via the NI-DAQ USB-6001 analog output.
-
-| Parameter | Value |
-|-----------|-------|
-| **DAQ Channel** | AO0 (analog output) |
-| **Voltage Range** | 0 V (off) – 10 V (max brightness) |
-| **Control** | UI slider in the Image Setup tab |
-| **Default** | 0 V (light off at startup) |
-| **Shutdown** | Automatically resets to 0 V when the application closes |
-
-**Design highlights**:
-- Runs on the main thread — analog output writes are near-instantaneous (~1 ms), so no dedicated worker thread is needed.
-- Completely independent of the DAQ acquisition task in `daq_handler.py`.
-- Gracefully degrades if the NI-DAQmx driver or device is unavailable.
-
----
-
-## DAQ Configuration (Settings Tab)
-
-All DAQ parameters are user-configurable via the Settings tab and persisted in `config/`:
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `daq_device_name` | `Dev1` | NI-DAQ device name (auto-detected at startup) |
-| `daq_load_channel` | `ai0` | Analog input channel for load cell |
-| `daq_disp_channel` | `ai1` | Analog input channel for LVDT |
-| `daq_sample_rate` | `1000` | Hardware acquisition rate (Hz) |
-| `daq_terminal_config` | `DIFF` | Terminal config: `DIFF` (differential) or `RSE` |
-| `daq_load_v_min/max` | `-10 / +10 V` | Voltage range for load calibration |
-| `daq_load_n_min/max` | `-9810 / +9810 N` | Force range for load calibration |
-| `daq_disp_v_min/max` | `2 / 10 V` | Voltage range for LVDT calibration |
-| `daq_disp_mm_min/max` | `0 / 10 mm` | Displacement range for LVDT calibration |
-
----
-
-## Safety Features (New in V3.2)
-
-| Feature | Mechanism |
-|---------|-----------|
-| **5000 N Hard Safety Limit** | `DAQWorker` checks every sample. If load ≥ 5000 N (compression) or ≤ -5000 N (tension) AND motor is driving toward overload, serial `STOP` is sent immediately |
-| **Break Detection** | Configurable load-drop threshold (N). Once peak load drops by ≥ threshold for 10 consecutive samples, motor is stopped and recording flagged |
-| **Preload Auto-Stop** | `DAQWorker` monitors real-time load; stops motor via serial once load reaches target — independent of firmware |
-
----
-
-## Software Architecture (Refactored)
-
-| File | Role |
-|------|------|
-| `main.py` | Entry point, app icon loading, DPI scaling |
-| `theme.py` | **[NEW]** Centralized global stylesheet (extracted from main.py) |
-| `gui.py` | `MainWindow`: Tab layout, signal routing between controllers and views |
-| `gui_test_views.py` | All test view widgets (motor panels, sensor display, graph with type selector) |
-| `gui_panels.py` | Reusable panel components |
-| `controllers.py` | **[NEW]** Business logic: `TestController`, `RecordingController` — decoupled from UI |
-| `daq_handler.py` | **[NEW]** `DAQWorker` (QThread): NI-DAQmx continuous acquisition, filtering, calibration, CSV streaming |
-| `light_controller.py` | **[NEW]** Edmund Optics spot light intensity control via NI-DAQ AO0 (0–10 V) |
-| `interfaces.py` | **[NEW]** `SensorWorkerProtocol` TypedDict — shared interface contract between `DAQWorker` and `DataWorker` |
-| `serial_handler.py` | Serial port open/close, send_cmd, incoming data parsing (motor only in Uniaxial) |
-| `settings.py` | JSON settings with DAQ parameters (extended from V2.1.1) |
-| `constants.py` | Brand colors |
-| `logging_config.py` | Rotating file logger + `resource_path()` helper for bundled exe |
-| `Biaxial_firmware.c` | STM32 biaxial firmware (reference) |
-| `Uniaxial_firmware.c` | STM32 uniaxial firmware (reference) |
-
----
-
-## Data Acquisition Pipeline
-
-```
-NI-DAQ USB-6001 (1000 Hz hardware-timed)
-  └── AI0: Load Cell Amplifier
-  └── AI1: LVDT Displacement Conditioner
-       │  nidaqmx AnalogMultiChannelReader (batch reads, 100 samples/cycle)
+[ 230V AC Mains ]
+       │
        ▼
-  DAQWorker (QThread)
-       │  Calibrate → Median-3 → Moving Average-50 → Offset subtraction
-       │  PySide6 Signal: ui_update @ 30 Hz, plot_update @ 10 Hz
-       ▼
-  MainWindow (GUI thread)
-       └─ Updates labels, graphs, CSV (streamed, flush per row)
+[ 2-Pole 10A MCB ]
+       │
+       ├──[ Green Start Button ]──( Energizes Coil K1 )──┐
+       │                                                 ▼
+       ├──[ Red Mushroom E-Stop ]──( Breaks Coil K1 )──► [ Schneider LC1E0910M7 Contactor ]
+       │                                                 │   ├── Latch: Pole 1 maintains coil circuit
+       │                                                 │   └── Power: Poles 2 & 3 switch 230V AC
+       │                                                 ▼
+       │                                        [ Mean Well LRS-350-24 SMPS (24V DC) ]
+       │                                                 │
+       │                                                 ▼
+       │                                        [ Leadshine ELD2-RS7020B Servo Driver ]
+       │
+       └──[ E-Stop Auxiliary NO Contact ]
+                 │
+                 ▼ (Pulls STM32 PB4 LOW upon E-stop actuation)
+          [ STM32 Nucleo-F446RE ] ──( Modbus STOP via USART1 )──► Motor decelerates actively
+```
 
-STM32 USB-Serial  →  DataWorker (QThread)  →  Biaxial sensor fallback
+### Safety Features in v4.1:
+1. **Physical 230V AC Contactor Isolation**: Hitting the front-panel Emergency Stop button mechanically breaks the 230V AC coil circuit to contactor K1, instantly removing AC mains from the Mean Well 24V SMPS.
+2. **Auxiliary Modbus STOP Interlock**: A dedicated normally-open auxiliary contact on the E-stop switch pulls STM32 pin PB4 to GND when hit. The firmware superloop immediately transmits high-priority Modbus STOP frames over USART1 to decelerate the motor actively while the SMPS capacitor bank discharges.
+3. **Dual Software Guard Bounds**: `machine_config.json` enforces hard cutoffs:
+   - Maximum Load: `+10,000 N` (tension) / `-10,000 N` (compression)
+   - Crosshead Displacement: `0.0 mm` to `10.0 mm` linear travel
+   - Breach triggers instant `STOP`, halts CSV recording, and locks out motion until manually cleared.
+
+---
+
+## 3. System Architecture and Hardware Stack
+
+The IITM Lab Uniaxial test frame combines sub-nanometer drive precision with direct digital sensor acquisition:
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│  HOST OPERATOR PC (Windows 10/11 x64)                                    │
+│  GUI_v4 Application (PySide6 Qt6)                                        │
+│  - Real-time pyqtgraph visualization @ 10 Hz                             │
+│  - Multi-threaded serial telemetry handler @ 20 Hz                       │
+│  - SciPy material analysis engine & automated PDF test reporter          │
+└─────────────────────────────────┬────────────────────────────────────────┘
+                                  │ USB Virtual COM Port (115200 baud, 8N1)
+                                  ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│  EMBEDDED CONTROLLER: STM32 Nucleo-F446RE (ARM Cortex-M4 @ 84 MHz)       │
+│  Firmware: Uniaxial_I2C (STM32CubeIDE v1.18.1)                           │
+├──────────────────────────────────────────────────────────────────────────┤
+│  USART1 (115200 8N2) ──► Waveshare RS-485 Isolator ──► Leadshine Driver  │
+│  USART2 (115200 8N1) ──► Host PC USB-Serial Stream (LOAD:...,DISP:...)   │
+│  USART3 (256000 9N1) ──► Micro-Epsilon DTD-10G8 LVDT Controller          │
+│  I2C2   (100 kHz)    ──► Seetharaman Sanket-S Load Cell Conditioner      │
+│  PB4    (EXTI Falling)──► E-Stop Auxiliary Status Input                  │
+└─────────────────────────────────┬────────────────────────────────────────┘
+                                  │
+      ┌───────────────────────────┼───────────────────────────┐
+      ▼                           ▼                           ▼
+[ Leadshine Servo Drive ]   [ Micro-Epsilon LVDT ]     [ Seetharaman Load Cell ]
+ELD2-RS7020B (Modbus ID 1)  DTD-10G8 Controller        Sanket-S DIN Conditioner
+ELVM4010V48EH-M17-HD Motor  17-byte binary stream      7-bit I2C address 0x17
+800:1 Planetary Gearbox     -6.0 mm firmware tare      Vendor calibrated 10 kN
+3.0 mm pitch lead screw     0.0 to 10.0 mm stroke      Auto 9-clock I2C recovery
+Resolution: 0.375 nm/pulse
+```
+
+### Motion and Kinematics Conversion Formulas
+- **Gearbox Reduction**: 800:1 planetary reducer
+- **Lead Screw Pitch**: 3.0 mm per shaft revolution
+- **Electronic Gear Ratio**: 10,000 pulses/motor rev (`PA0.08 = 10000`)
+- **Linear Resolution**: `3.0 mm / (800 * 10,000) = 0.375 nm / pulse` (`3.75e-7 mm/pulse`)
+- **Maximum Speed**: 3000 RPM motor velocity = `11.25 mm/min` (`0.1875 mm/s`)
+- **Velocity Conversion**:
+  $$\text{Motor RPM} = \text{Crosshead Speed (mm/min)} \times 266.6667$$
+
+---
+
+## 4. Software Architecture (GUI_v4)
+
+The software architecture strictly decouples the high-speed serial control loop from the Qt user interface:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  PRESENTATION LAYER (Main GUI Thread)                    │
+│  MainWindow, Panels, Controllers, Dialogs                │
+│  - Reads state, emits user signals, renders pyqtgraph    │
+│  - Files: gui.py, gui_panels.py, gui_test_views.py,     │
+│           gui_analysis.py, controllers.py                │
+└────────────────────────┬─────────────────────────────────┘
+                         │ Qt Queued Signals (Payloads copied with .copy())
+┌────────────────────────▼─────────────────────────────────┐
+│  CONTROL LAYER (data_thread)                             │
+│  DataWorker, TestEngine, PIDController, RampGenerator    │
+│  - Parses 20 Hz serial frames (LOAD, DISP, E:...)        │
+│  - Computes independent Force/Displacement PID loops     │
+│  - Dispatches VELSET: Modbus writes via SerialHandler    │
+│  - Files: data_worker.py, pid_controller.py,             │
+│           test_engine.py                                 │
+└────────────────────────┬─────────────────────────────────┘
+                         │ SerialHandler (Thread-safe write lock)
+┌────────────────────────▼─────────────────────────────────┐
+│  HARDWARE INTERFACE LAYER                                │
+│  SerialHandler -> STM32 Virtual COM Port                 │
+│  Files: serial_handler.py                                │
+└──────────────────────────────────────────────────────────┘
+```
+
+### Core Software Modules
+
+| Module | Location | Description |
+|---|---|---|
+| `main.py` | Root | Application entry point, high-DPI scaling, application icon initialization |
+| `gui.py` | Root | `MainWindow` container, tab management, camera acquisition dispatch |
+| `data_worker.py` | Root | Core background worker on `data_thread`: serial parser, tare offsets, PID dispatch, CSV writer |
+| `controllers.py` | Root | Decoupled controllers: `HomingController`, `RecordingController`, `GraphController`, `ErrorManager` |
+| `gui_test_views.py` | Root | Production test views: `UniaxialMotorControlPanel`, `SensorDisplayPanel`, `TestDashboardPanel` |
+| `pid_controller.py` | Root | Anti-windup `PIDController` (derivative-on-measurement) and linear `RampGenerator` |
+| `test_engine.py` | Root | State machine for sequencing multi-phase `.utm` test methods and exit conditions |
+| `serial_handler.py` | Root | Thread-safe serial communications wrapper with low-latency `send_velset` method |
+| `gui_analysis.py` | Root | Post-test analysis panel: curve smoothing, yield offset calculation, interactive inspection |
+| `execution/material_analysis.py` | `execution/` | SciPy-based material properties calculation (Young's modulus, 0.2% yield, UTS, toughness) |
+| `execution/pdf_reporter.py` | `execution/` | ReportLab PDF report generation engine with corporate branding and specimen curves |
+| `machine_config.py` | Root | Hardware limit definitions and configuration loader (`config/machine_config.json`) |
+| `settings.py` | Root | Persistent operator preferences, PID gains, and serial baud rates |
+| `theme.py` | Root | Centralized corporate dark/teal desktop stylesheet |
+
+---
+
+## 5. Installation and Running from Source
+
+### Prerequisites
+- Windows 10 or Windows 11 x64
+- Python 3.10.x or Python 3.11.x
+- STM32 Virtual COM Port Driver (included in `drivers/stsw-stm32102`)
+- Teledyne FLIR Spinnaker SDK (required only for FLIR machine vision camera acquisition)
+
+### Setup Virtual Environment
+
+```powershell
+# Navigate to GUI_v4 root
+cd "C:\Users\rohit\work\GUI files\GUI_v4"
+
+# Create virtual environment
+python -m venv venv
+
+# Activate virtual environment
+.\venv\Scripts\Activate.ps1
+
+# Upgrade pip and install dependencies
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+# Verify openpyxl is installed for Excel data export
+pip install openpyxl==3.1.5
+```
+
+### Launch Application
+
+```powershell
+python main.py
 ```
 
 ---
 
-## Requirements
+## 6. Building Standalone Executable and Installer
 
-- Python 3.10+
-- NI-DAQmx Runtime or Full Driver ([download from NI](https://www.ni.com/en/support/downloads/drivers/download.ni-daq-mx.html))
-- See [`requirements.txt`](requirements.txt) for full dependency list
+### 1. Compile PyInstaller Distribution
+To package the desktop application into a standalone executable bundle:
 
-Key dependencies:
-
-| Package | Purpose |
-|---------|---------|
-| `PySide6` | GUI framework |
-| `nidaqmx` | NI-DAQ USB-6001 interface |
-| `numpy` | Pre-allocated DAQ read buffers |
-| `pyserial` | USB-Serial motor control (STM32) |
-| `pyqtgraph` | Real-time Load/Stress-Strain plotting |
-| `openpyxl` | Excel export (Sensor Data + Sample Parameters sheets) |
-| `PySpin` | FLIR Spinnaker camera (optional) |
-
-> `PySpin` requires the [FLIR Spinnaker SDK](https://www.flir.com/products/spinnaker-sdk/) separately.  
-> `nidaqmx` Python package requires the NI-DAQmx C driver (`nicaiu.dll`) to be installed.
-
----
-
-## Setup & Run
-
-1. **Create and Activate Virtual Environment (Python 3.10)**:
-   ```bash
-   python -m venv venv310
-   venv310\Scripts\activate
-   ```
-2. **Install Standard Dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. **Install Spinnaker SDK & PySpin** (For FLIR camera support):
-   - Install the FLIR Spinnaker SDK driver.
-   - Download the PySpin wheel matching Python 3.10 and install it manually:
-     ```bash
-     pip install spinnaker_python-3.10.0.121-cp310-cp310-win_amd64.whl
-     ```
-4. **Run the Application**:
-   ```bash
-   python main.py
-   ```
-
----
-
-## Build Installer
-
-```bash
-pyinstaller build.spec
-# Then compile installer.iss with Inno Setup Compiler
+```powershell
+pyinstaller build.spec --noconfirm --clean
 ```
+The compiled application output will be generated in `dist/InsituMicron_GUI/`.
+
+### 2. Generate Inno Setup Windows Installer
+Open [`installer.iss`](installer.iss) in **Inno Setup Compiler 6** and click **Compile** (or run via CLI):
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+```
+The final installer `InsituMicron_GUI_v4.1.1_Setup.exe` will be generated in `Output/`.
 
 ---
 
-## Version History
+## 7. License and Custodial Ownership
 
-| Version | Branch | Deployment | Notes |
-|---------|--------|------------|-------|
-| v2.1.1 | `v2.1.1` | IIT Jammu | STM32 serial DAQ (ADS1115), Biaxial + Uniaxial |
-| **v3.2** | `v3.2` | IIT Patna | NI-DAQ USB-6001, stress-strain graphs, light intensity control, refactored architecture |
-
----
-
-## License
-
-Proprietary — InsituMicron Pvt. Ltd. All rights reserved.  
-Copyright © 2025 InsituMicron
+- **Lead Organization**: InsituMicron Mechanical Testing Systems
+- **Deployment Rig**: IITM LAB UNIAXIAL System
+- **Repository**: [https://github.com/aravind-0356/InsituMicron-GUI](https://github.com/aravind-0356/InsituMicron-GUI)
+- **Third-Party Libraries**:
+  - PySide6: LGPL v3
+  - NumPy / SciPy: BSD 3-Clause
+  - PyQtGraph: MIT License
+  - ReportLab: BSD License
+  - openpyxl: MIT License

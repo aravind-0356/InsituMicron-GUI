@@ -6,14 +6,18 @@ Stores user preferences in a JSON file in the application directory.
 
 import json
 import os
-from logging_config import get_user_config_dir, get_logger
+import sys
+from logging_config import get_app_dir, get_user_config_dir, get_logger
 
 logger = get_logger(__name__)
 
-SETTINGS_FILE = os.path.join(get_user_config_dir(), "settings.json")
+_settings_dir = get_user_config_dir() if getattr(sys, "frozen", False) else get_app_dir()
+SETTINGS_FILE = os.path.join(_settings_dir, "settings.json")
 
-# Default settings - used when no settings file exists or for new keys
+# Default settings — user preferences only.
+# Hardware limits (max RPM, load cell capacity, travel) live in machine_config.json.
 DEFAULT_SETTINGS = {
+    # General
     "sampling_rate": 4,
     "break_threshold_n": 1000.0,
     "last_output_folder": "",
@@ -22,32 +26,25 @@ DEFAULT_SETTINGS = {
     "serial_baud_rate": 115200,
     "window_maximized": True,
 
-    # --- NI DAQ USB-6001 Configuration ---
-    "daq_device_name": "Dev1",
-    "daq_load_channel": "ai0",       # Load cell: AI0(+)/AI4(-) differential
-    "daq_disp_channel": "ai1",       # LVDT: AI1(+)/AI5(-) differential
-    "daq_terminal_config": "DIFF",
-    "daq_sample_rate": 1000,         # Hardware sample rate (Hz)
+    # PID — Force Control
+    "pid_force_kp": 0.5,
+    "pid_force_ki": 0.05,
+    "pid_force_kd": 0.01,
 
-    # Calibration — Load Cell
-    "daq_load_v_min": -5.0,
-    "daq_load_v_max": 5.0,
-    "daq_load_n_min": -4900.0,
-    "daq_load_n_max": 4900.0,
+    # PID — Displacement Control
+    "pid_disp_kp": 1.0,
+    "pid_disp_ki": 0.1,
+    "pid_disp_kd": 0.005,
 
-    # Calibration — LVDT Displacement (placeholder, TBC)
-    "daq_disp_v_min": 2.0,
-    "daq_disp_v_max": 10.0,
-    "daq_disp_mm_min": 0.0,
-    "daq_disp_mm_max": 10.0,
+    # Control loop timing
+    "pid_update_rate_hz": 50,
+    "serial_data_rate_hz": 50,
 
-    # Displacement safety limits (raw mm, uniaxial only)
-    "disp_safety_upper_mm": 9.5,
-    "disp_safety_lower_mm": 0.5,
+    # Force Control defaults (user preference, not hardware limits)
+    "fc_default_return_rate_n_per_min": 6000.0,
 
-    # Scale bar
-    "scale_bar_enabled":  False,    # bool: whether to burn scale bar onto saved TIFFs
-    "scale_bar_zoom_key": "1.0",   # str: last selected zoom setting key
+    # Methods
+    "methods_directory": "./methods",
 }
 _cache: dict | None = None
 
@@ -87,15 +84,8 @@ def save_settings(settings):
     """
     global _cache
     try:
-        import tempfile
-        import shutil
-        import os
-        
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(SETTINGS_FILE), suffix=".tmp")
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=2)
-        shutil.move(tmp, SETTINGS_FILE)
-        
         logger.debug("Settings saved to %s", SETTINGS_FILE)
         _cache = settings.copy()
         return True

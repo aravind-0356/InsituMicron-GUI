@@ -187,11 +187,52 @@ class AnalysisReportingPanel(QWidget):
         self.btn_analyze.clicked.connect(self.run_analysis)
         self.btn_report.clicked.connect(self.generate_report)
 
+    @Slot(dict)
+    def update_from_sample_params(self, params: dict):
+        """Update specimen dimensions from sample configuration."""
+        sample_type = params.get("sample_type", "Rectangular")
+        gauge = params.get("gauge_length", 50.0)
+        self.inp_gauge.setText(f"{gauge:.2f}")
+
+        if sample_type == "Rectangular":
+            w = params.get("width", 10.0)
+            t = params.get("thickness", 1.0)
+            area = w * t
+            self.inp_area.setText(f"{area:.2f}")
+        elif sample_type == "Circular":
+            r = params.get("radius", 5.0)
+            area = float(np.pi * (r ** 2))
+            self.inp_area.setText(f"{area:.2f}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Auto-sync dimensions from main window if available and still at initial default
+        mw = self.window()
+        if mw and hasattr(mw, '_sample_type'):
+            s_type = getattr(mw, '_sample_type', 'Rectangular')
+            gauge = getattr(mw, '_sample_gauge_length', 50.0)
+            if s_type == 'Rectangular':
+                w = getattr(mw, '_sample_width', 10.0)
+                t = getattr(mw, '_sample_thickness', 1.0)
+                area = w * t
+            elif s_type == 'Circular':
+                r = getattr(mw, '_sample_radius', 5.0)
+                area = float(np.pi * (r ** 2))
+            else:
+                area = 37.5
+            
+            if not self.inp_area.text() or self.inp_area.text() == "37.5":
+                self.inp_area.setText(f"{area:.2f}")
+            if not self.inp_gauge.text() or self.inp_gauge.text() == "50.0":
+                self.inp_gauge.setText(f"{gauge:.2f}")
+
     def load_csv(self):
         filepath, _ = QFileDialog.getOpenFileName(self, "Open Test Data", "", "CSV Files (*.csv);;All Files (*)")
         if not filepath:
             return
+        self.load_csv_file(filepath)
 
+    def load_csv_file(self, filepath: str):
         try:
             load_data = []
             disp_data = []
@@ -216,10 +257,11 @@ class AnalysisReportingPanel(QWidget):
                     return
 
                 for row in reader:
+                    clean_row = {k.strip(): v for k, v in row.items() if k is not None}
                     try:
-                        load_data.append(float(row[load_col]))
-                        disp_data.append(float(row[disp_col]))
-                    except (ValueError, TypeError):
+                        load_data.append(float(clean_row[load_col]))
+                        disp_data.append(float(clean_row[disp_col]))
+                    except (ValueError, TypeError, KeyError):
                         pass
 
             if not load_data:
@@ -228,7 +270,8 @@ class AnalysisReportingPanel(QWidget):
 
             self.current_data = (np.array(load_data), np.array(disp_data))
             self.lbl_loaded_file.setText(os.path.basename(filepath))
-            
+            self.elastic_region.hide()
+
             # Auto-run analysis when data is loaded
             self.run_analysis()
             
@@ -275,7 +318,11 @@ class AnalysisReportingPanel(QWidget):
             return
 
         # Update labels
-        self.lbl_e.setText(f"{res.youngs_modulus:,.1f} MPa" if res.youngs_modulus > 0 else "--")
+        self.lbl_e.setText(
+            f"{res.youngs_modulus:,.1f} MPa"
+            if res.youngs_modulus is not None and res.youngs_modulus > 0
+            else "--"
+        )
         self.lbl_ys.setText(f"{res.yield_stress:,.2f} MPa" if res.yield_stress is not None else "--")
         self.lbl_uts.setText(f"{res.uts_stress:,.2f} MPa" if res.uts_stress is not None else "--")
         self.lbl_break.setText(f"{res.break_stress:,.2f} MPa" if res.break_stress is not None else "--")
@@ -382,12 +429,12 @@ class AnalysisReportingPanel(QWidget):
         if hasattr(mw, '_sample_id'):
             metadata['sample_id'] = getattr(mw, '_sample_id', '--')
             metadata['sample_type'] = getattr(mw, '_sample_type', '--')
-            metadata['width'] = getattr(mw, '_width', '--')
-            metadata['thickness'] = getattr(mw, '_thickness', '--')
-            metadata['radius'] = getattr(mw, '_radius', '--')
-        
+            metadata['width'] = getattr(mw, '_sample_width', '--')
+            metadata['thickness'] = getattr(mw, '_sample_thickness', '--')
+            metadata['radius'] = getattr(mw, '_sample_radius', '--')
+
         results = {
-            'e_modulus': f"{res.youngs_modulus:,.1f}" if res.youngs_modulus > 0 else "--",
+            'e_modulus': f"{res.youngs_modulus:,.1f}" if res.youngs_modulus is not None and res.youngs_modulus > 0 else "--",
             'yield_strength': f"{res.yield_stress:,.2f}" if res.yield_stress is not None else "--",
             'uts': f"{res.uts_stress:,.2f}" if res.uts_stress is not None else "--",
             'break_stress': f"{res.break_stress:,.2f}" if res.break_stress is not None else "--"

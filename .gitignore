@@ -45,7 +45,6 @@ pip_list_audit.txt
 pip_list_utf8.txt
 
 # Scratch & test files
-agenst.md
 test_pdf.py
 dummy.png
 execution/test_output_stress_strain.png
@@ -59,9 +58,14 @@ settings.json
 Data/
 *.pdf
 
-# NI documentation PDFs (link externally)
-NI_DAQ_USB_6001.pdf
-NI_daq_user_guide.pdf
+# Documentation & handover exclusions
+docs/
+docs/handover/
+SKILL_*.md
+*BOM*
+*.xlsx
+*.xls
+*.docx
 
 # OS files
 Thumbs.db

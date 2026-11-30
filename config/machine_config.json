@@ -1,0 +1,24 @@
+{
+  "_comment": "Machine hardware limits. Edited by a technician, not the end user.",
+  "motor": {
+    "max_rpm": 3000,
+    "min_rpm": -3000
+  },
+  "load_cell": {
+    "capacity_n": 10000,
+    "min_n": -10000
+  },
+  "ramp": {
+    "max_force_rate_n_per_min": 60000,
+    "default_return_rate_n_per_min": 6000
+  },
+  "displacement": {
+    "upper_limit_mm": 10.0,
+    "lower_limit_mm": 0.0
+  },
+  "crosshead": {
+    "_comment": "Max crosshead speed = max_rpm * lead_mm_per_rev / gearbox. At 3000 RPM: 3000*3/800 = 11.25 mm/min.",
+    "max_speed_mm_per_min": 11.25,
+    "default_return_speed_mm_per_min": 2.0
+  }
+}

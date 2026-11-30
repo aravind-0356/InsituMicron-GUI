@@ -16,6 +16,8 @@ from gui_panels import setup_plot_style
 
 # --- Corporate Colors (centralized) ---
 from constants import PRIMARY_COLOR, ACCENT_COLOR
+from machine_config import MCfg
+from settings import get_setting
 
 from logging_config import get_logger
 logger = get_logger(__name__)
@@ -341,11 +343,17 @@ class UniaxialMotorControlPanel(QWidget):
         try:
             target = float(self.pre_load.text())
             mm_min = float(self.pre_vel.text())
+            if target == 0.0:
+                QMessageBox.warning(self, "Input Error", "Preload target load must be non-zero.")
+                return
             if abs(mm_min) > self.MAX_SPEED_MM_MIN:
                 QMessageBox.warning(self, "Speed Limit Exceeded",
                                     f"Speed exceeds the maximum limit of ±{self.MAX_SPEED_MM_MIN} mm/min.")
                 return
             rpm = self._mm_min_to_rpm(mm_min)
+            if rpm == 0:
+                QMessageBox.warning(self, "Input Error", "Speed too low — results in 0 RPM.")
+                return
             logger.info("Uniaxial PRELOAD started - Target: %.1f N, Speed: %.3f mm/min (%d RPM)", target, mm_min, rpm)
             self.preload_start.emit(target, rpm)
         except ValueError:
@@ -1310,71 +1318,6 @@ class SampleInspectionPanel(QWidget):
 
         controls_layout.addWidget(self.controls_group)
 
-        # --- Scale Bar Group (inserted after Camera Parameters) ---
-        from scale_calibration import ZOOM_CALIBRATIONS
-
-        scale_bar_group = QGroupBox("Scale Bar")
-        sb_layout = QVBoxLayout(scale_bar_group)
-        sb_layout.setContentsMargins(12, 22, 12, 12)
-        sb_layout.setSpacing(10)
-
-        # Toggle checkbox — uses StyledCheckBox per codebase convention
-        self.chk_scale_bar = StyledCheckBox("Burn scale bar onto saved images")
-        sb_layout.addWidget(self.chk_scale_bar)
-
-        # Zoom selection row
-        zoom_row = QHBoxLayout()
-        lbl_zoom = QLabel("Lens Position:")
-        lbl_zoom.setStyleSheet("color: #2c3e50; font-weight: bold;")
-        self.cmb_zoom = QComboBox()
-        # Populate from ZOOM_CALIBRATIONS — dict insertion order = display order
-        for key in ZOOM_CALIBRATIONS:
-            self.cmb_zoom.addItem(key)
-        self.cmb_zoom.setCurrentText("1.0")   # default to 1.0
-        self.cmb_zoom.setEnabled(False)         # disabled until checkbox is checked
-        self.cmb_zoom.setCursor(Qt.PointingHandCursor)
-        zoom_row.addWidget(lbl_zoom)
-        zoom_row.addWidget(self.cmb_zoom)
-        zoom_row.addStretch()
-        sb_layout.addLayout(zoom_row)
-
-        # Preview label — shows what physical length the bar will represent
-        self.lbl_scale_preview = QLabel("Scale bar disabled")
-        self.lbl_scale_preview.setStyleSheet(
-            "color: #bdc3c7; font-style: italic; font-size: 14px;")
-        self.lbl_scale_preview.setAlignment(Qt.AlignCenter)
-        sb_layout.addWidget(self.lbl_scale_preview)
-
-        controls_layout.addWidget(scale_bar_group)
-
-        # Wire scale bar signals
-        self.chk_scale_bar.toggled.connect(self._on_scale_bar_toggled)
-        self.cmb_zoom.currentTextChanged.connect(self._on_zoom_changed)
-
-        # Block signals during restore to prevent redundant dispatches
-        self.chk_scale_bar.blockSignals(True)
-        self.cmb_zoom.blockSignals(True)
-
-        # Restore persisted settings
-        from settings import get_setting
-        _saved_enabled = get_setting("scale_bar_enabled", False)
-        _saved_zoom = get_setting("scale_bar_zoom_key", "1.0")
-        
-        self.chk_scale_bar.setChecked(_saved_enabled)
-        _zoom_idx = self.cmb_zoom.findText(_saved_zoom)
-        if _zoom_idx >= 0:
-            self.cmb_zoom.setCurrentIndex(_zoom_idx)
-            
-        # Re-enable zoom dropdown if scale bar was checked (normally handled by toggled slot)
-        self.cmb_zoom.setEnabled(_saved_enabled)
-
-        self.chk_scale_bar.blockSignals(False)
-        self.cmb_zoom.blockSignals(False)
-
-        # Single authoritative dispatch with the fully restored state
-        self._dispatch_scale_bar_config()
-        self._update_scale_preview()
-
         # --- Light Intensity Control (always enabled, independent of camera) ---
         light_group = QGroupBox("Light Intensity Control")
         light_layout = QVBoxLayout(light_group)
@@ -1411,47 +1354,7 @@ class SampleInspectionPanel(QWidget):
         self.status_lbl.setAlignment(Qt.AlignCenter)
         controls_layout.addWidget(self.status_lbl)
 
-        # Wrap controls_container in a QScrollArea so the panel can grow without
-        # clipping content when new control groups are added.
-        scroll_area = QScrollArea()
-        scroll_area.setWidget(controls_container)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        scroll_area.setFrameShape(QFrame.NoFrame)
-        scroll_area.setStyleSheet(f"""
-            QScrollArea {{
-                background-color: transparent;
-                border: none;
-            }}
-            QScrollArea > QWidget > QWidget {{
-                background-color: transparent;
-            }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 6px;
-                border-radius: 3px;
-                margin: 0px;
-            }}
-            QScrollBar::handle:vertical {{
-                background: #bdc3c7;
-                border-radius: 3px;
-                min-height: 30px;
-            }}
-            QScrollBar::handle:vertical:hover {{
-                background: {PRIMARY_COLOR};
-            }}
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {{
-                height: 0px;
-                background: none;
-            }}
-            QScrollBar::add-page:vertical,
-            QScrollBar::sub-page:vertical {{
-                background: none;
-            }}
-        """)
-        layout.addWidget(scroll_area, stretch=1)
+        layout.addWidget(controls_container, stretch=1)
 
     def start_camera(self):
         """Start camera stream. Non-blocking — dispatches to worker thread."""
@@ -1630,81 +1533,6 @@ class SampleInspectionPanel(QWidget):
         self.status_lbl.setText("Error occurred")
         self.status_lbl.setStyleSheet(
             "background-color: #c0392b; color: white; padding: 10px; font-weight: bold; border-radius: 4px;")
-
-    @Slot(bool)
-    def _on_scale_bar_toggled(self, checked: bool):
-        """
-        Enable/disable zoom dropdown and dispatch updated config to worker.
-        Connected to: self.chk_scale_bar.toggled
-        """
-        self.cmb_zoom.setEnabled(checked)
-        self._dispatch_scale_bar_config()
-        self._update_scale_preview()
-
-    @Slot(str)
-    def _on_zoom_changed(self, zoom_key: str):
-        """
-        Dispatch updated zoom key to worker and refresh preview label.
-        Connected to: self.cmb_zoom.currentTextChanged
-        """
-        self._dispatch_scale_bar_config()
-        self._update_scale_preview()
-
-    def _dispatch_scale_bar_config(self):
-        """
-        Read current toggle and zoom state, persist to settings, and send
-        to CameraWorker via the thread-safe set_scale_bar() dispatcher.
-        Must only be called from the main Qt GUI thread.
-        """
-        enabled = self.chk_scale_bar.isChecked()
-        zoom_key = self.cmb_zoom.currentText()
-
-        # Persist across sessions
-        from settings import set_setting
-        set_setting("scale_bar_enabled", enabled)
-        set_setting("scale_bar_zoom_key", zoom_key)
-
-        # Dispatch to worker thread via internal signal (thread-safe)
-        self.worker.set_scale_bar(enabled, zoom_key)
-
-    def _update_scale_preview(self):
-        """
-        Update the preview label to show the physical length the scale bar will
-        represent at the currently selected zoom, or appropriate status text.
-        Pure computation — no hardware calls. Safe to call anytime on GUI thread.
-        """
-        from scale_calibration import ZOOM_CALIBRATIONS, _CANDIDATE_LENGTHS_MM, _TARGET_BAR_FRACTION
-
-        if not self.chk_scale_bar.isChecked():
-            self.lbl_scale_preview.setText("Scale bar disabled")
-            self.lbl_scale_preview.setStyleSheet(
-                "color: #bdc3c7; font-style: italic; font-size: 14px;")
-            return
-
-        zoom_key = self.cmb_zoom.currentText()
-        entry = ZOOM_CALIBRATIONS.get(zoom_key)
-
-        if entry is None or entry.get("pixels_per_mm") is None:
-            self.lbl_scale_preview.setText(f"\u26a0  {zoom_key}: calibration pending")
-            self.lbl_scale_preview.setStyleSheet(
-                "color: #e67e22; font-style: italic; font-size: 14px;")
-            return
-
-        px_per_mm = entry["pixels_per_mm"]
-        image_width = 1920   # GS3-U3-23S6M-C native width (constant)
-        target_phys_mm = (image_width * _TARGET_BAR_FRACTION) / px_per_mm
-        clean_mm = min(_CANDIDATE_LENGTHS_MM, key=lambda c: abs(c - target_phys_mm))
-        bar_px = int(round(clean_mm * px_per_mm))
-
-        if clean_mm >= 1.0:
-            val = int(clean_mm) if clean_mm == int(clean_mm) else clean_mm
-            label = f"{val} mm"
-        else:
-            label = f"{int(round(clean_mm * 1000))} um"
-
-        self.lbl_scale_preview.setText(f"Bar = {label}  ({bar_px} px) at {zoom_key}")
-        self.lbl_scale_preview.setStyleSheet(
-            "color: #27ae60; font-style: normal; font-size: 14px;")
 
 
 # =========================================================
@@ -2130,3 +1958,829 @@ class TestDashboardPanel(QWidget):
         self.side_capture_status_lbl.setText("Ready")
         self.side_capture_status_lbl.setStyleSheet(
             "color: #95a5a6; font-size: 11px; font-style: italic; background: transparent;")
+
+
+# =========================================================
+# FORCE CONTROL PANEL
+# =========================================================
+class ForceControlPanel(QWidget):
+    """
+    Closed-loop force control tab.
+
+    Signals emitted (connected in MainWindow):
+        start_ramp  — (target_n, rate_n_per_min, hold_enabled, hold_s,
+                        use_limits, upper_n, lower_n)
+        stop_ramp   — ()
+        gains_changed — (kp, ki, kd)
+    """
+    start_ramp    = Signal(float, float, bool, float, bool, float, float, bool)
+    stop_ramp     = Signal()
+    gains_changed = Signal(float, float, float)
+
+    # State display colours
+    _STATE_STYLE = {
+        "FC_IDLE":      "background:#bdc3c7; color:#2c3e50;",
+        "FC_RAMPING":   f"background:{ACCENT_COLOR}; color:white;",
+        "FC_HOLDING":   "background:#27ae60; color:white;",
+        "FC_RETURNING": "background:#e67e22; color:white;",
+        "FC_STOPPED":   "background:#c0392b; color:white;",
+    }
+    _STATE_LABEL = {
+        "FC_IDLE":      "●  IDLE",
+        "FC_RAMPING":   "▶  RAMPING",
+        "FC_HOLDING":   "⏸  HOLDING",
+        "FC_RETURNING": "↩  RETURNING TO ZERO",
+        "FC_STOPPED":   "■  STOPPED",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._plot_t:  list[float] = []
+        self._plot_l:  list[float] = []
+        self._t_start: float | None = None
+        self._current_state = "FC_IDLE"
+        self._init_ui()
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _init_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(10)
+
+        # ---- Title row -----------------------------------------------
+        title_row = QHBoxLayout()
+        title_lbl = QLabel("Force Control")
+        title_lbl.setStyleSheet(
+            f"font-size: 22px; font-weight: bold; color: {PRIMARY_COLOR};")
+        sign_note = QLabel("  (+) Compression  /  (−) Tension")
+        sign_note.setStyleSheet("color: #e74c3c; font-weight: bold; font-size: 13px;")
+        title_row.addWidget(title_lbl)
+        title_row.addWidget(sign_note)
+        title_row.addStretch()
+        self.state_badge = QLabel("●  IDLE")
+        self.state_badge.setAlignment(Qt.AlignCenter)
+        self.state_badge.setFixedHeight(34)
+        self.state_badge.setMinimumWidth(200)
+        self.state_badge.setStyleSheet(
+            f"border-radius:6px; font-size:13px; font-weight:bold; padding:4px 14px;"
+            f"{self._STATE_STYLE['FC_IDLE']}")
+        title_row.addWidget(self.state_badge)
+        root.addLayout(title_row)
+
+        # ---- Live readout strip --------------------------------------
+        readout_grp = QGroupBox("Live Readings")
+        rd_lay = QHBoxLayout(readout_grp)
+        rd_lay.setSpacing(20)
+
+        def _ro_pair(label, unit):
+            col = QVBoxLayout()
+            lbl_name = QLabel(label)
+            lbl_name.setStyleSheet("font-size:11px; color:#7f8c8d;")
+            lbl_name.setAlignment(Qt.AlignCenter)
+            val = QLabel(f"0.00 {unit}")
+            val.setStyleSheet(
+                f"font-size:22px; font-weight:bold; color:{PRIMARY_COLOR};")
+            val.setAlignment(Qt.AlignCenter)
+            col.addWidget(lbl_name)
+            col.addWidget(val)
+            return col, val
+
+        col, self.lbl_actual  = _ro_pair("Current Force", "N")
+        rd_lay.addLayout(col)
+        col, self.lbl_setpoint = _ro_pair("Setpoint", "N")
+        rd_lay.addLayout(col)
+        col, self.lbl_error   = _ro_pair("Error", "N")
+        rd_lay.addLayout(col)
+        col, self.lbl_rpm     = _ro_pair("Motor Cmd", "RPM")
+        rd_lay.addLayout(col)
+
+        # Progress bar for ramp
+        self.ramp_bar = QFrame()
+        self.ramp_bar.setFixedHeight(6)
+        self.ramp_bar.setStyleSheet("background:#ecf0f1; border-radius:3px;")
+        self._bar_fill = QFrame(self.ramp_bar)
+        self._bar_fill.setGeometry(0, 0, 0, 6)
+        self._bar_fill.setStyleSheet(
+            f"background:{ACCENT_COLOR}; border-radius:3px;")
+
+        root.addWidget(readout_grp)
+        root.addWidget(self.ramp_bar)
+
+        # ---- Main area: plot left, config right ----------------------
+        mid_row = QHBoxLayout()
+        mid_row.setSpacing(10)
+
+        # Plot
+        self.plot_widget = pg.PlotWidget()
+        setup_plot_style(self.plot_widget,
+                         "Force vs Time", "Time (s)", "Load (N)")
+        self.curve = self.plot_widget.plot(
+            pen=pg.mkPen(color=PRIMARY_COLOR, width=2))
+        self.setpoint_line = pg.InfiniteLine(
+            angle=0, pen=pg.mkPen(color='#e74c3c',
+                                  width=1, style=Qt.DashLine))
+        self.plot_widget.addItem(self.setpoint_line)
+        mid_row.addWidget(self.plot_widget, 6)
+
+        # ---- Right config panel (Scrollable) -------------------------
+        cfg_scroll = QScrollArea()
+        cfg_scroll.setWidgetResizable(True)
+        cfg_scroll.setFrameShape(QFrame.NoFrame)
+        cfg_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        cfg_scroll.setStyleSheet("background: transparent;")
+
+        cfg_widget = QWidget()
+        cfg_lay = QVBoxLayout(cfg_widget)
+        cfg_lay.setContentsMargins(0, 0, 5, 0)
+        cfg_lay.setSpacing(8)
+
+        cap = MCfg.load_cell_capacity_n()
+        max_rate = MCfg.max_force_rate_n_per_min()
+
+        # -- Test Configuration group --
+        grp_rate = QGroupBox("Ramp Speed")
+        form_rate = QFormLayout(grp_rate)
+        self.inp_rate = self._make_dspin(1.0, max_rate, 600.0, 10.0, suffix=" N/min")
+        form_rate.addRow("Ramp Rate:", self.inp_rate)
+        cfg_lay.addWidget(grp_rate)
+
+        # -- Target Force Setpoint and Hold (Clubbed) --
+        self.grp_target = QGroupBox("Target Force Setpoint and Hold")
+        self.grp_target.setCheckable(True)
+        self.grp_target.setChecked(True)
+        
+        target_vlay = QVBoxLayout(self.grp_target)
+        form_target = QFormLayout()
+        self.inp_target = self._make_dspin(-cap, cap, 0.0, 1.0, suffix=" N")
+        form_target.addRow("Target Force:", self.inp_target)
+        target_vlay.addLayout(form_target)
+
+        form_hold = QFormLayout()
+        self.inp_hold_s = self._make_dspin(0.0, 3600.0, 0.0, 1.0, suffix=" s")
+        self.inp_hold_s.setSpecialValueText("0 (Stop Only)")
+        form_hold.addRow("Hold Duration:", self.inp_hold_s)
+        target_vlay.addLayout(form_hold)
+        
+        cfg_lay.addWidget(self.grp_target)
+
+
+        # -- Force Limits group --
+        grp_limits = QGroupBox("Force Safety Limits")
+        lim_lay = QVBoxLayout(grp_limits)
+        lim_lay.setSpacing(4)
+
+        self.chk_limits = QCheckBox("Enable force safety limits")
+        lim_lay.addWidget(self.chk_limits)
+
+        self.lbl_no_limits = QLabel(
+            "⚠  Limits OFF — break testing mode active")
+        self.lbl_no_limits.setStyleSheet(
+            "color:#e67e22; font-size:11px; font-weight:bold;")
+        lim_lay.addWidget(self.lbl_no_limits)
+
+        lim_form = QFormLayout()
+        lim_form.setSpacing(6)
+        self.inp_upper = self._make_dspin(0.0, cap, cap, 100.0, suffix=" N")
+        self.inp_upper.setEnabled(False)
+        lim_form.addRow("Upper Limit:", self.inp_upper)
+
+        self.inp_lower = self._make_dspin(-cap, 0.0, -cap, 100.0, suffix=" N")
+        self.inp_lower.setEnabled(False)
+        lim_form.addRow("Lower Limit:", self.inp_lower)
+        lim_lay.addLayout(lim_form)
+        cfg_lay.addWidget(grp_limits)
+
+        self.chk_limits.toggled.connect(self._on_limits_toggled)
+
+        # -- Advanced PID (collapsible) --
+        self.grp_pid = QGroupBox("▶ Advanced — PID Gains (click to expand)")
+        self.grp_pid.setCheckable(False)
+        pid_inner = QWidget()
+        pid_inner.setVisible(False)
+        pid_form = QFormLayout(pid_inner)
+        pid_form.setSpacing(6)
+
+        self.inp_kp = self._make_dspin(0.0, 100.0,
+            get_setting("pid_force_kp", 0.5), 0.01, decimals=4)
+        self.inp_ki = self._make_dspin(0.0, 100.0,
+            get_setting("pid_force_ki", 0.05), 0.001, decimals=4)
+        self.inp_kd = self._make_dspin(0.0, 100.0,
+            get_setting("pid_force_kd", 0.01), 0.001, decimals=4)
+        pid_form.addRow("Kp:", self.inp_kp)
+        pid_form.addRow("Ki:", self.inp_ki)
+        pid_form.addRow("Kd:", self.inp_kd)
+
+        btn_apply_gains = QPushButton("Apply Gains")
+        btn_apply_gains.setStyleSheet(
+            f"background:{ACCENT_COLOR}; color:white; font-weight:bold;")
+        btn_apply_gains.clicked.connect(self._emit_gains)
+        pid_form.addRow("", btn_apply_gains)
+
+        pid_vlay = QVBoxLayout(self.grp_pid)
+        pid_vlay.addWidget(pid_inner)
+        self._pid_inner = pid_inner
+        self.grp_pid.mousePressEvent = lambda _: self._toggle_pid()
+        cfg_lay.addWidget(self.grp_pid)
+
+        cfg_lay.addStretch()
+        cfg_scroll.setWidget(cfg_widget)
+        mid_row.addWidget(cfg_scroll, 4)
+        root.addLayout(mid_row, 1)
+
+        # ---- Control buttons -----------------------------------------
+        btn_row = QHBoxLayout()
+        self.btn_start = QPushButton("▶  START RAMP")
+        self.btn_start.setFixedHeight(48)
+        self.btn_start.setStyleSheet(
+            f"QPushButton {{ background:{ACCENT_COLOR}; color:white;"
+            f" font-size:16px; font-weight:bold; border-radius:6px; }}"
+            f"QPushButton:hover {{ background:{PRIMARY_COLOR}; }}"
+            f"QPushButton:disabled {{ background:#bdc3c7; color:#7f8c8d; }}")
+
+        self.btn_stop = QPushButton("■  STOP")
+        self.btn_stop.setFixedHeight(48)
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.setStyleSheet(
+            "QPushButton { background:#c0392b; color:white;"
+            " font-size:16px; font-weight:bold; border-radius:6px; }"
+            "QPushButton:hover { background:#e74c3c; }"
+            "QPushButton:disabled { background:#bdc3c7; color:#7f8c8d; }")
+
+        btn_row.addWidget(self.btn_start, 3)
+        btn_row.addWidget(self.btn_stop, 1)
+        root.addLayout(btn_row)
+
+        self.btn_start.clicked.connect(self._on_start_clicked)
+        self.btn_stop.clicked.connect(self._on_stop_clicked)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _make_dspin(min_val, max_val, value, step, suffix="", decimals=2):
+        from PySide6.QtWidgets import QDoubleSpinBox
+        sb = QDoubleSpinBox()
+        sb.setRange(min_val, max_val)
+        sb.setValue(value)
+        sb.setSingleStep(step)
+        sb.setDecimals(decimals)
+        if suffix:
+            sb.setSuffix(suffix)
+        sb.setMinimumWidth(120)
+        return sb
+
+    def line_sep(self):
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Sunken)
+        line.setStyleSheet("color: #bdc3c7; margin: 5px 0;")
+        return line
+
+    def _toggle_pid(self):
+        vis = not self._pid_inner.isVisible()
+        self._pid_inner.setVisible(vis)
+        prefix = "▼" if vis else "▶"
+        self.grp_pid.setTitle(
+            f"{prefix} Advanced — PID Gains (click to expand)")
+
+    def _on_limits_toggled(self, checked: bool):
+        self.inp_upper.setEnabled(checked)
+        self.inp_lower.setEnabled(checked)
+        self.lbl_no_limits.setVisible(not checked)
+
+    def _emit_gains(self):
+        self.gains_changed.emit(
+            self.inp_kp.value(), self.inp_ki.value(), self.inp_kd.value())
+
+    # ------------------------------------------------------------------
+    # Button handlers
+    # ------------------------------------------------------------------
+    def _on_start_clicked(self):
+        use_target = self.grp_target.isChecked()
+        target = self.inp_target.value() if use_target else 0.0
+        rate   = self.inp_rate.value()
+        if rate <= 0:
+            QMessageBox.warning(self, "Invalid Input", "Ramp rate must be > 0.")
+            return
+        
+        # Hold is implicitly enabled if the group is checked, unless duration is 0
+        hold_s  = self.inp_hold_s.value() if use_target else 0.0
+        hold_en = use_target and (hold_s > 0 or self.inp_hold_s.text() == "Indefinite")
+        
+        use_lim = self.chk_limits.isChecked()
+        cap     = MCfg.load_cell_capacity_n()
+        min_n   = MCfg.load_cell_min_n()
+        upper   = self.inp_upper.value() if use_lim else cap
+        lower   = self.inp_lower.value() if use_lim else min_n
+
+        self._t_start = None
+        self._plot_t.clear()
+        self._plot_l.clear()
+        self.start_ramp.emit(target, rate, hold_en, hold_s, use_lim, upper, lower, use_target)
+
+    def _on_stop_clicked(self):
+        self.stop_ramp.emit()
+
+    # ------------------------------------------------------------------
+    # Slots — driven by DataWorker signals
+    # ------------------------------------------------------------------
+    @Slot(str)
+    def on_state_changed(self, state: str):
+        """Update badge, buttons, and progress bar fill on state change."""
+        self._current_state = state
+        label = self._STATE_LABEL.get(state, state)
+        style = self._STATE_STYLE.get(state, "")
+        self.state_badge.setText(label)
+        self.state_badge.setStyleSheet(
+            f"border-radius:6px; font-size:13px; font-weight:bold;"
+            f" padding:4px 14px; {style}")
+
+        active = state not in ("FC_IDLE", "FC_STOPPED")
+        self.btn_start.setEnabled(not active)
+        self.btn_stop.setEnabled(active)
+
+        # Freeze inputs while active
+        for w in (self.inp_rate, self.grp_target, self.chk_limits):
+            w.setEnabled(not active)
+        if active:
+            self.inp_upper.setEnabled(False)
+            self.inp_lower.setEnabled(False)
+        else:
+            restored = self.chk_limits.isChecked()
+            self.inp_upper.setEnabled(restored)
+            self.inp_lower.setEnabled(restored)
+
+        if state == "FC_RAMPING" and self._t_start is None:
+            self._plot_t.clear()
+            self._plot_l.clear()
+            self._t_start = time.perf_counter()
+        elif not active:
+            self._t_start = None
+            self._bar_fill.setGeometry(0, 0, 0, 6)
+
+    @Slot(dict)
+    def on_fc_status(self, data: dict):
+        """Update live readouts and plot every ~10 Hz."""
+        actual   = data.get("actual", 0.0)
+        setpoint = data.get("setpoint", 0.0)
+        error    = data.get("error", 0.0)
+        vel_cmd  = data.get("velocity_cmd", 0.0)
+
+        self.lbl_actual.setText(f"{actual:+.1f} N")
+        self.lbl_setpoint.setText(f"{setpoint:+.1f} N")
+        self.lbl_error.setText(f"{error:+.1f} N")
+        self.lbl_rpm.setText(f"{vel_cmd:+.0f} RPM")
+        self.setpoint_line.setValue(setpoint)
+
+        # Progress bar (ramp completion)
+        if self._current_state == "FC_RAMPING":
+            target = self.inp_target.value()
+            start_load = self._plot_l[0] if self._plot_l else 0.0
+            span = abs(target - start_load)
+            if span > 0:
+                frac = min(1.0, abs(actual - start_load) / span)
+                w = int(self.ramp_bar.width() * frac)
+                self._bar_fill.setGeometry(0, 0, w, 6)
+
+        # Plot update (only while active)
+        if self._t_start is not None and self._current_state not in ("FC_IDLE", "FC_STOPPED"):
+            t_rel = time.perf_counter() - self._t_start
+            self._plot_t.append(t_rel)
+            self._plot_l.append(actual)
+            self.curve.setData(self._plot_t, self._plot_l)
+
+    @Slot(dict)
+    def on_sensor_update(self, data: dict):
+        """Receive live sensor data from DataWorker ui_update signal."""
+        load = data.get("uni_load", 0.0)
+        self.lbl_actual.setText(f"{load:+.1f} N")
+
+
+# =========================================================
+# STRAIN CONTROL PANEL
+# =========================================================
+class StrainControlPanel(QWidget):
+    """
+    Closed-loop strain control tab.
+    Strain is computed as: strain (%) = (displacement_mm / gauge_length_mm) × 100.
+    All PID computation runs in mm displacement space inside DataWorker.
+
+    Signals emitted (connected in MainWindow):
+        start_ramp  — (target_pct, rate_pct_min, hold_enabled, hold_s,
+                        use_limits, upper_pct, lower_pct, gauge_length_mm)
+        stop_ramp   — ()
+        gains_changed — (kp, ki, kd)
+    """
+    start_ramp    = Signal(float, float, bool, float, bool, float, float, float, bool)
+    stop_ramp     = Signal()
+    gains_changed = Signal(float, float, float)
+
+    _STATE_STYLE = {
+        "SC_IDLE":      "background:#bdc3c7; color:#2c3e50;",
+        "SC_RAMPING":   f"background:{ACCENT_COLOR}; color:white;",
+        "SC_HOLDING":   "background:#27ae60; color:white;",
+        "SC_RETURNING": "background:#e67e22; color:white;",
+    }
+    _STATE_LABEL = {
+        "SC_IDLE":      "●  IDLE",
+        "SC_RAMPING":   "▶  RAMPING",
+        "SC_HOLDING":   "⏸  HOLDING",
+        "SC_RETURNING": "↩  RETURNING TO ZERO",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._plot_t: list[float] = []
+        self._plot_s: list[float] = []   # strain %
+        self._t_start: float | None = None
+        self._current_state = "SC_IDLE"
+        self._gauge_length_mm = 50.0     # updated by set_gauge_length() slot
+        self._init_ui()
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _init_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 12, 12, 12)
+        root.setSpacing(10)
+
+        # ---- Title row -----------------------------------------------
+        title_row = QHBoxLayout()
+        title_lbl = QLabel("Strain Control")
+        title_lbl.setStyleSheet(
+            f"font-size: 22px; font-weight: bold; color: {PRIMARY_COLOR};")
+        sign_note = QLabel("  (+) Compression  /  (−) Tension")
+        sign_note.setStyleSheet("color: #e74c3c; font-weight: bold; font-size: 13px;")
+        title_row.addWidget(title_lbl)
+        title_row.addWidget(sign_note)
+        title_row.addStretch()
+        self.state_badge = QLabel("●  IDLE")
+        self.state_badge.setAlignment(Qt.AlignCenter)
+        self.state_badge.setFixedHeight(34)
+        self.state_badge.setMinimumWidth(200)
+        self.state_badge.setStyleSheet(
+            f"border-radius:6px; font-size:13px; font-weight:bold; padding:4px 14px;"
+            f"{self._STATE_STYLE['SC_IDLE']}")
+        title_row.addWidget(self.state_badge)
+        root.addLayout(title_row)
+
+        # ---- Live readout strip --------------------------------------
+        readout_grp = QGroupBox("Live Readings")
+        rd_lay = QHBoxLayout(readout_grp)
+        rd_lay.setSpacing(20)
+
+        def _ro_pair(label, unit, color=None):
+            col = QVBoxLayout()
+            lbl_name = QLabel(label)
+            lbl_name.setStyleSheet("font-size:11px; color:#7f8c8d;")
+            lbl_name.setAlignment(Qt.AlignCenter)
+            val = QLabel(f"0.00 {unit}")
+            val.setStyleSheet(
+                f"font-size:22px; font-weight:bold; color:{color or PRIMARY_COLOR};")
+            val.setAlignment(Qt.AlignCenter)
+            col.addWidget(lbl_name)
+            col.addWidget(val)
+            return col, val
+
+        col, self.lbl_actual   = _ro_pair("Current Strain", "%")
+        rd_lay.addLayout(col)
+        col, self.lbl_setpoint = _ro_pair("Setpoint", "%")
+        rd_lay.addLayout(col)
+        col, self.lbl_error    = _ro_pair("Error", "%")
+        rd_lay.addLayout(col)
+        col, self.lbl_gl       = _ro_pair("Gauge Length", "mm", "#27ae60")
+        rd_lay.addLayout(col)
+
+        # Ramp progress bar
+        self.ramp_bar = QFrame()
+        self.ramp_bar.setFixedHeight(6)
+        self.ramp_bar.setStyleSheet("background:#ecf0f1; border-radius:3px;")
+        self._bar_fill = QFrame(self.ramp_bar)
+        self._bar_fill.setGeometry(0, 0, 0, 6)
+        self._bar_fill.setStyleSheet(
+            f"background:{ACCENT_COLOR}; border-radius:3px;")
+
+        root.addWidget(readout_grp)
+        root.addWidget(self.ramp_bar)
+
+        # ---- Main area: plot left, config right ----------------------
+        mid_row = QHBoxLayout()
+        mid_row.setSpacing(10)
+
+        # Plot
+        self.plot_widget = pg.PlotWidget()
+        setup_plot_style(self.plot_widget,
+                         "Strain vs Time", "Time (s)", "Strain (%)")
+        self.curve = self.plot_widget.plot(
+            pen=pg.mkPen(color=PRIMARY_COLOR, width=2))
+        self.setpoint_line = pg.InfiniteLine(
+            angle=0, pen=pg.mkPen(color='#e74c3c',
+                                  width=1, style=Qt.DashLine))
+        self.plot_widget.addItem(self.setpoint_line)
+        mid_row.addWidget(self.plot_widget, 6)
+
+        # ---- Right config panel (scrollable) -------------------------
+        cfg_scroll = QScrollArea()
+        cfg_scroll.setWidgetResizable(True)
+        cfg_scroll.setFrameShape(QFrame.NoFrame)
+        cfg_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        cfg_scroll.setStyleSheet("background: transparent;")
+
+        cfg_widget = QWidget()
+        cfg_lay = QVBoxLayout(cfg_widget)
+        cfg_lay.setContentsMargins(0, 0, 5, 0)
+        cfg_lay.setSpacing(8)
+
+        max_speed = MCfg.max_crosshead_speed_mm_per_min()
+        # Max strain rate (%/min) at default gauge length (50 mm)
+        max_rate_pct_min = (max_speed / self._gauge_length_mm) * 100.0
+
+        # -- Gauge length info (read-only) --
+        grp_gl = QGroupBox("Sample Gauge Length")
+        gl_lay = QHBoxLayout(grp_gl)
+        self.lbl_gl_info = QLabel(
+            f"<b>{self._gauge_length_mm:.1f} mm</b>"
+            f"  <span style='color:#7f8c8d; font-size:11px;'>"
+            f"(auto-read from Test Configuration)</span>")
+        gl_lay.addWidget(self.lbl_gl_info)
+        cfg_lay.addWidget(grp_gl)
+
+        # -- Test Configuration group --
+        grp_rate = QGroupBox("Ramp Speed")
+        form_rate = QFormLayout(grp_rate)
+        self.inp_rate = self._make_dspin(0.01, max_rate_pct_min, 1.0, 0.1, suffix=" %/min")
+        self._max_rate_pct_min = max_rate_pct_min
+        form_rate.addRow("Strain Rate:", self.inp_rate)
+        cfg_lay.addWidget(grp_rate)
+
+        # -- Target Strain Setpoint and Hold (Clubbed) --
+        self.grp_target = QGroupBox("Target Strain Setpoint and Hold")
+        self.grp_target.setCheckable(True)
+        self.grp_target.setChecked(True)
+
+        target_vlay = QVBoxLayout(self.grp_target)
+        form_target = QFormLayout()
+        self.inp_target = self._make_dspin(-100.0, 100.0, 0.0, 0.1, suffix=" %")
+        form_target.addRow("Target Strain:", self.inp_target)
+        target_vlay.addLayout(form_target)
+
+        form_hold = QFormLayout()
+        self.inp_hold_s = self._make_dspin(0.0, 3600.0, 0.0, 1.0, suffix=" s")
+        self.inp_hold_s.setSpecialValueText("0 (Stop Only)")
+        form_hold.addRow("Hold Duration:", self.inp_hold_s)
+        target_vlay.addLayout(form_hold)
+
+        cfg_lay.addWidget(self.grp_target)
+
+
+        # -- Strain Limits group --
+        grp_limits = QGroupBox("Strain Safety Limits")
+        lim_lay = QVBoxLayout(grp_limits)
+        lim_lay.setSpacing(4)
+        self.chk_limits = QCheckBox("Enable strain safety limits")
+        lim_lay.addWidget(self.chk_limits)
+        self.lbl_no_limits = QLabel("⚠  Limits OFF — break testing mode active")
+        self.lbl_no_limits.setStyleSheet(
+            "color:#e67e22; font-size:11px; font-weight:bold;")
+        lim_lay.addWidget(self.lbl_no_limits)
+        lim_form = QFormLayout()
+        lim_form.setSpacing(6)
+        self.inp_upper = self._make_dspin(0.0, 100.0, 100.0, 1.0, suffix=" %")
+        self.inp_upper.setEnabled(False)
+        lim_form.addRow("Upper Limit:", self.inp_upper)
+        self.inp_lower = self._make_dspin(-100.0, 0.0, -100.0, 1.0, suffix=" %")
+        self.inp_lower.setEnabled(False)
+        lim_form.addRow("Lower Limit:", self.inp_lower)
+        lim_lay.addLayout(lim_form)
+        cfg_lay.addWidget(grp_limits)
+        self.chk_limits.toggled.connect(self._on_limits_toggled)
+
+        # -- Advanced PID (collapsible) --
+        self.grp_pid = QGroupBox("▶ Advanced — PID Gains (click to expand)")
+        self.grp_pid.setCheckable(False)
+        pid_inner = QWidget()
+        pid_inner.setVisible(False)
+        pid_form = QFormLayout(pid_inner)
+        pid_form.setSpacing(6)
+        self.inp_kp = self._make_dspin(0.0, 50000.0,
+            get_setting("pid_disp_kp", 1.0), 10.0, decimals=4)
+        self.inp_ki = self._make_dspin(0.0, 50000.0,
+            get_setting("pid_disp_ki", 0.1), 1.0, decimals=4)
+        self.inp_kd = self._make_dspin(0.0, 5000.0,
+            get_setting("pid_disp_kd", 0.005), 0.1, decimals=4)
+        pid_form.addRow("Kp:", self.inp_kp)
+        pid_form.addRow("Ki:", self.inp_ki)
+        pid_form.addRow("Kd:", self.inp_kd)
+        btn_apply_gains = QPushButton("Apply Gains")
+        btn_apply_gains.setStyleSheet(
+            f"background:{ACCENT_COLOR}; color:white; font-weight:bold;")
+        btn_apply_gains.clicked.connect(self._emit_gains)
+        pid_form.addRow("", btn_apply_gains)
+        pid_vlay = QVBoxLayout(self.grp_pid)
+        pid_vlay.addWidget(pid_inner)
+        self._pid_inner = pid_inner
+        self.grp_pid.mousePressEvent = lambda _: self._toggle_pid()
+        cfg_lay.addWidget(self.grp_pid)
+
+        cfg_lay.addStretch()
+        cfg_scroll.setWidget(cfg_widget)
+        mid_row.addWidget(cfg_scroll, 4)
+        root.addLayout(mid_row, 1)
+
+        # ---- Control buttons -----------------------------------------
+        btn_row = QHBoxLayout()
+        self.btn_start = QPushButton("▶  START RAMP")
+        self.btn_start.setFixedHeight(48)
+        self.btn_start.setStyleSheet(
+            f"QPushButton {{ background:{ACCENT_COLOR}; color:white;"
+            f" font-size:16px; font-weight:bold; border-radius:6px; }}"
+            f"QPushButton:hover {{ background:{PRIMARY_COLOR}; }}"
+            f"QPushButton:disabled {{ background:#bdc3c7; color:#7f8c8d; }}")
+        self.btn_stop = QPushButton("■  STOP")
+        self.btn_stop.setFixedHeight(48)
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.setStyleSheet(
+            "QPushButton { background:#c0392b; color:white;"
+            " font-size:16px; font-weight:bold; border-radius:6px; }"
+            "QPushButton:hover { background:#e74c3c; }"
+            "QPushButton:disabled { background:#bdc3c7; color:#7f8c8d; }")
+        btn_row.addWidget(self.btn_start, 3)
+        btn_row.addWidget(self.btn_stop, 1)
+        root.addLayout(btn_row)
+
+        self.btn_start.clicked.connect(self._on_start_clicked)
+        self.btn_stop.clicked.connect(self._on_stop_clicked)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _make_dspin(min_val, max_val, value, step, suffix="", decimals=2):
+        from PySide6.QtWidgets import QDoubleSpinBox
+        sb = QDoubleSpinBox()
+        sb.setRange(min_val, max_val)
+        sb.setValue(value)
+        sb.setSingleStep(step)
+        sb.setDecimals(decimals)
+        if suffix:
+            sb.setSuffix(suffix)
+        sb.setMinimumWidth(120)
+        return sb
+
+    def line_sep(self):
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Sunken)
+        line.setStyleSheet("color: #bdc3c7; margin: 5px 0;")
+        return line
+
+    def _toggle_pid(self):
+        vis = not self._pid_inner.isVisible()
+        self._pid_inner.setVisible(vis)
+        prefix = "▼" if vis else "▶"
+        self.grp_pid.setTitle(f"{prefix} Advanced — PID Gains (click to expand)")
+
+    def _on_limits_toggled(self, checked: bool):
+        self.inp_upper.setEnabled(checked)
+        self.inp_lower.setEnabled(checked)
+        self.lbl_no_limits.setVisible(not checked)
+
+    def _emit_gains(self):
+        self.gains_changed.emit(
+            self.inp_kp.value(), self.inp_ki.value(), self.inp_kd.value())
+
+    # ------------------------------------------------------------------
+    # Slots — driven by MainWindow / DataWorker
+    # ------------------------------------------------------------------
+    @Slot(float)
+    def set_gauge_length(self, gauge_length_mm: float) -> None:
+        """Called by MainWindow whenever sample configuration changes."""
+        if gauge_length_mm <= 0.0:
+            return
+        self._gauge_length_mm = gauge_length_mm
+        self.lbl_gl_info.setText(
+            f"<b>{gauge_length_mm:.1f} mm</b>"
+            f"  <span style='color:#7f8c8d; font-size:11px;'>"
+            f"(auto-read from Test Configuration)</span>")
+        self.lbl_gl.setText(f"{gauge_length_mm:.1f} mm")
+        
+        # 1. Update strain rate max dynamically
+        max_rate = (MCfg.max_crosshead_speed_mm_per_min() / gauge_length_mm) * 100.0
+        self._max_rate_pct_min = max_rate
+        self.inp_rate.setMaximum(max_rate)
+
+        # 2. Allow both tension (-) and compression (+) strain targets
+        self.inp_target.setRange(-100.0, 100.0)
+        self.inp_upper.setRange(0.0, 100.0)
+        self.inp_lower.setRange(-100.0, 0.0)
+
+        logger.info("SC UI: Gauge length updated to %.1f mm.", gauge_length_mm)
+
+    @Slot(str)
+    def on_state_changed(self, state: str):
+        """Update badge, buttons, and freeze inputs when active."""
+        self._current_state = state
+        label = self._STATE_LABEL.get(state, state)
+        style = self._STATE_STYLE.get(state, "")
+        self.state_badge.setText(label)
+        self.state_badge.setStyleSheet(
+            f"border-radius:6px; font-size:13px; font-weight:bold;"
+            f" padding:4px 14px; {style}")
+
+        active = state not in ("SC_IDLE",)
+        self.btn_start.setEnabled(not active)
+        self.btn_stop.setEnabled(active)
+
+        for w in (self.inp_rate, self.grp_target, self.chk_limits):
+            w.setEnabled(not active)
+        if active:
+            self.inp_upper.setEnabled(False)
+            self.inp_lower.setEnabled(False)
+        else:
+            restored = self.chk_limits.isChecked()
+            self.inp_upper.setEnabled(restored)
+            self.inp_lower.setEnabled(restored)
+
+        if state == "SC_RAMPING" and self._t_start is None:
+            self._plot_t.clear()
+            self._plot_s.clear()
+            self._t_start = time.perf_counter()
+        elif not active:
+            self._t_start = None
+            self._bar_fill.setGeometry(0, 0, 0, 6)
+
+    @Slot(dict)
+    def on_sc_status(self, data: dict):
+        """Update live readouts and plot at ~10 Hz."""
+        actual_pct   = data.get("actual_pct", 0.0)
+        setpoint_pct = data.get("setpoint_pct", 0.0)
+        error_pct    = data.get("error_pct", 0.0)
+
+        self.lbl_actual.setText(f"{actual_pct:+.2f} %")
+        self.lbl_setpoint.setText(f"{setpoint_pct:+.2f} %")
+        self.lbl_error.setText(f"{error_pct:+.2f} %")
+        self.setpoint_line.setValue(setpoint_pct)
+
+        # Progress bar
+        if self._current_state == "SC_RAMPING":
+            target = self.inp_target.value()
+            start_s = self._plot_s[0] if self._plot_s else 0.0
+            span = abs(target - start_s)
+            if span > 0:
+                frac = min(1.0, abs(actual_pct - start_s) / span)
+                w = int(self.ramp_bar.width() * frac)
+                self._bar_fill.setGeometry(0, 0, w, 6)
+
+        # Plot update (only while active)
+        if self._t_start is not None and self._current_state != "SC_IDLE":
+            t_rel = time.perf_counter() - self._t_start
+            self._plot_t.append(t_rel)
+            self._plot_s.append(actual_pct)
+            self.curve.setData(self._plot_t, self._plot_s)
+
+    @Slot(dict)
+    def on_sensor_update(self, data: dict):
+        """Show live strain even when idle (uses ui_update from DataWorker)."""
+        disp = data.get("uni_disp", 0.0)
+        if self._gauge_length_mm > 0:
+            strain_pct = (disp / self._gauge_length_mm) * 100.0
+        else:
+            strain_pct = 0.0
+        self.lbl_actual.setText(f"{strain_pct:+.2f} %")
+
+    # ------------------------------------------------------------------
+    # Button handlers
+    # ------------------------------------------------------------------
+    def _on_start_clicked(self):
+        if self._gauge_length_mm <= 0.0:
+            QMessageBox.warning(self, "Gauge Length Error",
+                                "Gauge length is not set. Please configure it in Test Configuration.")
+            return
+        
+        use_target = self.grp_target.isChecked()
+        target = self.inp_target.value() if use_target else 0.0
+        rate   = self.inp_rate.value()
+        if rate <= 0:
+            QMessageBox.warning(self, "Invalid Input",
+                                "Strain rate must be greater than 0 %/min.")
+            return
+            
+        # Hold is implicitly enabled if the group is checked, unless duration is 0
+        hold_s  = self.inp_hold_s.value() if use_target else 0.0
+        hold_en = use_target and (hold_s > 0 or self.inp_hold_s.text() == "Indefinite")
+
+        use_lim = self.chk_limits.isChecked()
+        upper   = self.inp_upper.value() if use_lim else 100.0
+        lower   = self.inp_lower.value() if use_lim else -100.0
+
+        self._t_start = None
+        self._plot_t.clear()
+        self._plot_s.clear()
+        self.start_ramp.emit(target, rate, hold_en, hold_s,
+                             use_lim, upper, lower, self._gauge_length_mm, use_target)
+
+    def _on_stop_clicked(self):
+        self.stop_ramp.emit()

@@ -1,6 +1,7 @@
 # execution/pdf_reporter.py
 import os
 import time
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle, KeepTogether
@@ -132,7 +133,8 @@ class PDFReporter:
                 elements.append(Paragraph("Operator Notes", self.styles['SectionTitle']))
                 
                 # Wrap comments in a styled table to look like a comment box
-                comment_table = Table([[Paragraph(comments, self.styles['Normal'])]], colWidths=[7*inch])
+                safe_comments = escape(comments).replace("\n", "<br/>")
+                comment_table = Table([[Paragraph(safe_comments, self.styles['Normal'])]], colWidths=[7*inch])
                 comment_table.setStyle(TableStyle([
                     ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f9f9f9')),
                     ('BOX', (0, 0), (-1, -1), 1, colors.HexColor('#bdc3c7')),
